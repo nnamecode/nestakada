@@ -749,8 +749,21 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertContains(overview_response, '/static/pages/public_service_children_v1.css', html=False)
         self.assertContains(
             overview_response,
-            '/static/pages/public_service_content_rhythm_v2.css',
+            '/static/pages/public_service_content_rhythm_v3.css',
             html=False,
+        )
+        root = Path(__file__).resolve().parents[4]
+        rhythm_css = (
+            root / "src" / "modules" / "pages" / "static" / "pages"
+            / "public_service_content_rhythm_v3.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "#estakada-public-v4 .es-content-body h2{margin:26px 0 13px}",
+            rhythm_css,
+        )
+        self.assertIn(
+            "#estakada-public-v4 .es-content-body>p{margin:0 0 18px}",
+            rhythm_css,
         )
         overview_html = overview_response.content.decode("utf-8")
         self.assertLess(
@@ -882,8 +895,9 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertEqual(catalog_html.count('class="es-article-card"'), 18)
         self.assertEqual(catalog_html.count('class="es-article-card-image"'), 18)
         self.assertIn(f'/media/img/{articles[0][2].id}/main.webp', catalog_html)
-        self.assertIn("Обслуживание", catalog_html)
-        self.assertIn("Комфорт", catalog_html)
+        self.assertNotIn("Обслуживание", catalog_html)
+        self.assertNotIn("Комфорт", catalog_html)
+        self.assertIn("Статья 01", catalog_html)
 
         direct_html = direct_response.content.decode("utf-8")
         self.assertRegex(direct_html, r'class="[^"]*\bes-article\b[^"]*"')
@@ -989,7 +1003,7 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
             )
             album = GalleryAlbum.objects.create(page=page, position=position)
             photo_urls: list[str] = []
-            for photo_position in range(2 if position == 0 else 1):
+            for photo_position in range(4):
                 identity = position * 10 + photo_position + 1
                 asset = Asset.objects.create(
                     purpose=AssetPurpose.GALLERY_ORIGINAL,
@@ -1046,18 +1060,31 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertEqual(direct_head.content, b"")
 
         root_html = root_response.content.decode("utf-8")
-        root_markers = [
-            f'href="{Route.objects.get(page=page, mode=RouteMode.PRIMARY).target}"'
-            for page, _photo_urls in albums
-        ]
+        root_markers = [page.name for page, _photo_urls in albums]
         self.assertTrue(all(marker in root_html for marker in root_markers))
         self.assertEqual(
             sorted(root_html.index(marker) for marker in root_markers),
             [root_html.index(marker) for marker in root_markers],
         )
         for _page, photo_urls in albums:
-            self.assertIn(photo_urls[0], root_html)
-        self.assertNotIn(albums[0][1][1], root_html)
+            for photo_url in photo_urls:
+                self.assertIn(photo_url, root_html)
+        self.assertEqual(root_html.count('data-gallery-viewer'), len(albums))
+        self.assertEqual(root_html.count('data-gallery-open="0"'), len(albums))
+        self.assertEqual(root_html.count('data-gallery-dialog'), len(albums))
+        self.assertEqual(root_html.count('<button type="button" class="es-gallery-card"'), len(albums))
+        for page, _photo_urls in albums:
+            target = Route.objects.get(page=page, mode=RouteMode.PRIMARY).target
+            self.assertNotIn(f'href="{target}"', root_html)
+        total_photos = sum(len(photo_urls) for _page, photo_urls in albums)
+        self.assertGreater(total_photos, 64)
+        self.assertTrue(all(len(photo_urls) <= 64 for _page, photo_urls in albums))
+        self.assertEqual(root_html.count('data-gallery-photo'), total_photos)
+        self.assertEqual(root_html.count('data-gallery-thumb='), total_photos)
+        self.assertIn('aria-haspopup="dialog"', root_html)
+        self.assertIn('src="/static/pages/public_gallery.js?v=5"', root_html)
+        self.assertIn('href="/static/pages/public_gallery.css?v=5"', root_html)
+        self.assertEqual(root_html.count('class="es-gallery-card-media"'), len(root_markers))
 
         page2_html = page2_response.content.decode("utf-8")
         for marker in root_markers[:10]:
@@ -1074,15 +1101,17 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
             direct_html.index(albums[0][1][1]),
         )
         self.assertIn('data-gallery-grid', direct_html)
-        self.assertEqual(direct_html.count('data-gallery-open='), 2)
-        self.assertEqual(direct_html.count('data-gallery-photo'), 2)
-        self.assertEqual(direct_html.count('data-gallery-thumb='), 2)
+        self.assertEqual(direct_html.count('data-gallery-viewer'), 1)
+        direct_photo_count = len(albums[0][1])
+        self.assertEqual(direct_html.count('data-gallery-open='), direct_photo_count)
+        self.assertEqual(direct_html.count('data-gallery-photo'), direct_photo_count)
+        self.assertEqual(direct_html.count('data-gallery-thumb='), direct_photo_count)
         self.assertIn('data-gallery-dialog', direct_html)
         self.assertIn('data-gallery-prev', direct_html)
         self.assertIn('data-gallery-next', direct_html)
         self.assertIn('data-gallery-close', direct_html)
-        self.assertIn('src="/static/pages/public_gallery.js"', direct_html)
-        self.assertNotIn('src="/static/pages/public_gallery.js"', root_html)
+        self.assertIn('src="/static/pages/public_gallery.js?v=5"', direct_html)
+        self.assertIn('href="/static/pages/public_gallery.css?v=5"', direct_html)
         self.assertIn('href="/gallery-of-works/"', direct_html)
         self.assertNotIn("sessionid", direct_response.cookies)
 

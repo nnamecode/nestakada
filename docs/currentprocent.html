@@ -46,14 +46,14 @@
 <body><main>
   <p class="eyebrow">Эстакада 2.0 · оперативный статус</p>
   <h1>Текущее состояние проекта</h1>
-  <p class="lead">Обновлено 28 ноября 2026 года. Приоритет — работающий и стабильный MVP; процесс и документация должны помогать разработке, а не замедлять её.</p>
+  <p class="lead">Обновлено 29 ноября 2026 года. Приоритет — работающий и стабильный MVP; процесс и документация должны помогать разработке, а не замедлять её.</p>
 
   <section class="summary" aria-label="Краткая сводка">
     <div class="card progress-card">
       <strong>Разработка сайта</strong>
       <div class="progress-number">85%</div>
       <div class="progress-track" aria-label="Разработка сайта выполнена примерно на 85 процентов"><div class="progress-fill"></div></div>
-      <p><strong>17 из 20 core-результатов закрыты.</strong> Реальная browser-приёмка переоткрыла CORE-12 и CORE-15: у услуг отсутствуют утверждённые изображения, у альбомов отсутствует рабочий viewer. CORE-20 остаётся открытым. Новая VPS, production B002, domain/TLS и deploy в этот процент не входят.</p>
+      <p><strong>17 из 20 core-результатов закрыты.</strong> Catalog/HOME modal viewers и v5 fixed 16:10 catalog covers подтверждены свежим реальным браузером и exact-clean runtime. CORE-12/CORE-15/CORE-20 остаются открыты только до явной приёмки сайта целиком. Новая VPS, production B002, domain/TLS и deploy в этот процент не входят.</p>
       <p class="muted">Проверяемая основа счёта CORE-01…CORE-20 приведена ниже; каждый результат учитывается ровно один раз.</p>
     </div>
     <div class="card">
@@ -78,8 +78,8 @@
       <tr><td>REBUILD-2</td><td>Чистая Django-основа и минимальные accounts/pages/audit</td><td><span class="status done"><span class="icon">✓</span><span>Завершено; чистая серверная основа готова</span></span></td></tr>
       <tr><td>REBUILD-3</td><td>Media schema, synthetic importer и локальная import-механика</td><td><span class="status done"><span class="icon">✓</span><span>Schema, synthetic importer и media tracking закрыты. Фактический empty restore учитывается только один раз в CORE-16/R7-LOCAL-001; production-import относится к отдельному VPS/B002-контуру</span></span></td></tr>
       <tr><td>REBUILD-4</td><td>Простая админка, фиксированный редактор, права и current+previous</td><td><span class="status done"><span class="icon">✓</span><span>Все семь Page-команд, auth/list, editor, grants, staff, publication, SiteSettings, public authority и minimal Audit закрыты; сводная PostgreSQL exact250 приёмка PASS</span></span></td></tr>
-      <tr><td>REBUILD-5</td><td>Публичная тема, 5–6 семейств шаблонов, SEO, навигация и 115 URL</td><td><span class="status active"><span class="icon"></span><span>Переоткрыто owner browser-приёмкой. Source remediation exact23 утверждённых service WebP реализована с fail-closed authority; ожидаются final repeat review, runtime и повторная owner-проверка</span></span></td></tr>
-      <tr><td>REBUILD-6</td><td>Галерея и минимальная default-off заявка</td><td><span class="status active"><span class="icon"></span><span>Переоткрыто owner browser-приёмкой. Local direct-album viewer реализован поверх неизменных exact17/exact214 originals; executable production-JS test PASS. Ожидаются final repeat review, runtime и owner-проверка. Заявка остаётся default-off до LEGAL-01</span></span></td></tr>
+      <tr><td>REBUILD-5</td><td>Публичная тема, 5–6 семейств шаблонов, SEO, навигация и 115 URL</td><td><span class="status active"><span class="icon"></span><span>Exact58 service WebP, category cards, body text и rhythm-v3 приняты в реальном шаблоне. Новый formal projection-evidence capture PASS и восстановил прежний MAP-015 finding; до закрытия осталось явное owner acceptance сайта целиком</span></span></td></tr>
+      <tr><td>REBUILD-6</td><td>Галерея и минимальная default-off заявка</td><td><span class="status active"><span class="icon"></span><span>Direct-album viewer принят владельцем поверх неизменных exact17/exact214 originals; production-JS и formal evidence PASS. Заявка остаётся default-off до LEGAL-01. До закрытия осталось явное owner acceptance сайта целиком</span></span></td></tr>
       <tr><td>REBUILD-7</td><td>Общая локальная приёмка и restore proof</td><td><span class="status active"><span class="icon"></span><span><code>R7-LOCAL-001</code> PASS. IMP-007 CLOSED; final IMP-009 review 0/0/0. Owner acceptance основного проекта заканчивается локальной демонстрацией и не требует actual IMP-008, Q003, cutover или удаления старого runtime — они относятся к дополнительному контуру настройки и переноса</span></span></td></tr>
     </tbody>
   </table></div>
@@ -99,15 +99,15 @@
       <tr><td>CORE-09</td><td>SiteSettings и minimal Audit</td><td><span class="status done"><span class="icon">✓</span><span>Source-approved; закрытые server gates учитываются здесь</span></span></td></tr>
       <tr><td>CORE-10</td><td>Public shell, exact raw URL и media boundary</td><td><span class="status done"><span class="icon">✓</span><span>Nginx/Django exact12 и shell evidence PASS</span></span></td></tr>
       <tr><td>CORE-11</td><td>HOME v4</td><td><span class="status done"><span class="icon">✓</span><span>Последующая owner acceptance 22 ноября заменила историческую паузу D-1856</span></span></td></tr>
-      <tr><td>CORE-12</td><td>Внутренние публичные семейства</td><td><span class="status active"><span class="icon"></span><span>Source remediation готова: exact23 accepted Page/path/bytes/SHA → deterministic package-only assets и current hero usages; MAP-019 infographic сохранена в body, MAP-115 исключена, unexpected prior media fail-closed. До закрытия нужны final review/runtime/owner acceptance</span></span></td></tr>
+      <tr><td>CORE-12</td><td>Внутренние публичные семейства</td><td><span class="status active"><span class="icon"></span><span>Exact58 hero authority, category cards, полный body и rhythm-v3 прошли source review, runtime и formal evidence; бывший MAP-015 stale-clone finding устранён. Открыто только до явного whole-site owner acceptance</span></span></td></tr>
       <tr><td>CORE-13</td><td>Exact115 и responsive browser acceptance</td><td><span class="status done"><span class="icon">✓</span><span>230 HTTP requests и 60/60 viewport matrix PASS</span></span></td></tr>
       <tr><td>CORE-14</td><td>Sitemap и robots</td><td><span class="status done"><span class="icon">✓</span><span>HTTP/method/canonical evidence PASS</span></span></td></tr>
-      <tr><td>CORE-15</td><td>Gallery</td><td><span class="status active"><span class="icon"></span><span>Source remediation готова: direct album сохраняет server-rendered exact photo fallback и добавляет local viewer с dialog/arrows/thumbs/counter/keyboard/focus; network/storage/eval/import0, exact214 originals unchanged. До закрытия нужны final review/runtime/owner acceptance</span></span></td></tr>
+      <tr><td>CORE-15</td><td>Gallery</td><td><span class="status active"><span class="icon"></span><span>Modal behavior catalog/HOME и v5 cover geometry подтверждены. После полной загрузки exact17 frames имеют единый размер 435.34×272.08, ratio16:10, cards height348.84; sample modal next/visible1/close PASS, errors0/overflow0. Run <code>c9349810…</code> exact-clean, originals unchanged. Открыто только до whole-site owner acceptance</span></span></td></tr>
       <tr><td>CORE-16</td><td>Local empty restore proof</td><td><span class="status done"><span class="icon">✓</span><span>Только здесь учитывается R7-LOCAL-001 PASS</span></span></td></tr>
       <tr><td>CORE-17</td><td>Selector source/synthetic/fault evidence</td><td><span class="status done"><span class="icon">✓</span><span>IMP-007 CLOSED; IMP-009 APPROVED 0/0/0</span></span></td></tr>
       <tr><td>CORE-18</td><td>Минимальная default-off заявка</td><td><span class="status done"><span class="icon">✓</span><span>CLOSED: source/runtime/final review 0/0/0; 148/148 + diagnostics13/13 + exact115 PASS; rows0, audit mutation0, external network0, cleanup exact0/DB bitmap exact. Activation отдельно закрыта до LEGAL-01</span></span></td></tr>
       <tr><td>CORE-19</td><td>Сводная DB-backed приёмка admin runtime-хвостов</td><td><span class="status done"><span class="icon">✓</span><span>CLOSED: PostgreSQL exact250 PASS, failures0/errors0/skips0; cleanup containers0/networks0/volumes0/staging0; final evidence review APPROVED 0/0/0</span></span></td></tr>
-      <tr><td>CORE-20</td><td>Финальная локальная owner acceptance</td><td><span class="status active"><span class="icon"></span><span>Interactive run <code>3f46f87c…</code> исторически отклонён по service images/gallery viewer и завершён exact cleanup. Обе source remediation и finding fixes готовы; static exact23 + production viewer tests PASS. Ожидаются final repeat review, отдельный runtime gate и повторная ручная browser-приёмка</span></span></td></tr>
+      <tr><td>CORE-20</td><td>Финальная локальная owner acceptance</td><td><span class="status active"><span class="icon"></span><span>Run <code>a7d53378…</code> formal projection-evidence PASS и exact cleanup сохранены как техническое основание, но последующая проверка реального шаблона обнаружила каталоговый gallery defect. Приёмка остаётся открытой до bounded runtime-подтверждения исправления и явного решения владельца</span></span></td></tr>
     </tbody>
   </table></div>
 
@@ -143,7 +143,7 @@
 
   <h2>Ближайший приоритет</h2>
   <div class="card priority"><ol>
-    <li><strong>Сейчас:</strong> exact approved rhythm-v2 реализован и independently APPROVED 0/0/0: outer/first gap 42, H2 42/18, H3 32/12, direct paragraph 18, без mobile-уменьшения; тексты, списки, вложенные компоненты, cards/hero/price не меняются. PTY-preview run <code>16acd8bb…</code> достиг READY и был доступен владельцу; по команде окончания смены STOP, post-verify и cleanup завершены exact <code>containers=0 networks=0 database=0 staging=0 bitmap=exact</code>, exact115/media323 PASS. Явного решения «принимаю» или нового замечания по v2 до STOP не дано, поэтому CORE-12/CORE-20 остаются OPEN; следующий шаг — короткая owner recheck/decision без нового source work, затем закрывающий evidence review.</li>
+    <li><strong>Сейчас:</strong> фактически отрендерированный offline «утверждённый HTML-шаблон 2.0» создан: routes115/assets344/files461, ZIP 57,229,268 bytes, SHA-256 <code>0e14ed75…5216f1</code>. Manifest, entry set/lengths, локальные ссылки и отсутствие stale fallback проверены. Preview run <code>4624b294…</code> завершён exact cleanup: containers0/networks0/database0/staging0/bitmap exact, media323/59198510/exact115 PASS.</li>
     <li>Gallery originals не изменять и не перекодировать: exact17/exact214 byte authority сохраняется. Viewer восстанавливается поверх уже server-rendered photos без fetch, внешней библиотеки или нового API.</li>
     <li>Paused TLS/RNG и socket/readiness пути не повторять без нового свидетельства; вернуться к ним только перед общей приёмкой или при реальном блокере.</li>
     <li>Intake оставлять default-off до LEGAL-01 и отдельного разрешения включения.</li>
@@ -174,8 +174,8 @@
   </section>
 
   <div class="footer">
-    <strong>Текущий этап основного проекта:</strong> CORE-12, CORE-15 и CORE-20 OPEN. Confirmation завершилась cleanup uncertainty до tests/query: exact DB/app/ingress stopped; retained one Created tests helper + matching lock. Docker Desktop label remediation и explicit five-ID recovery final review <code>APPROVED P0=0/P1=0/P2=0</code>.<br>
-    <strong>Следующий этап основного проекта:</strong> отдельное destructive-разрешение на recovery query0/DB-start0: validate exact retained run/helper/base IDs + full helper projection → remove exact helper ID → prove leftovers0/stopped bitmap → remove exact lock last. Новый diagnostic run, clone, migration, media, projection, browser, source mutation, VPS/deploy/cutover/live не разрешены.
+    <strong>Текущий этап основного проекта:</strong> correct rendered-site «утверждённый HTML-шаблон 2.0» готов в ignored <code>deliverables</code>: exact115 routes, assets344, files461, archive57229268 bytes, SHA-256 <code>0e14ed752f860cc7bec13974fb8e3e1cdf3f3e5b9ec8af79c6d2f016bb5216f1</code>. Run <code>4624b294…</code> завершён cleanup containers0/networks0/database0/staging0/bitmap exact и exact115 PASS.<br>
+    <strong>Следующий этап основного проекта:</strong> владелец проверяет/использует ZIP-шаблон; CORE-20 остаётся открыт до явного решения «принимаю» по сайту целиком. VPS/deploy/cutover/live и push требуют отдельных решений.<br>
     <strong>Дополнительный контур:</strong> настройка и перенос на VPS 5%, отложены; G01 открывается только после локальной приёмки и нового решения владельца.<br>
     Источники подробностей: <a href="decisions.md">решения</a>, <a href="tasks.md">задачи</a>, <a href="pipeline.md">процесс</a>.
   </div>

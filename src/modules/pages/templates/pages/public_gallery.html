@@ -1,6 +1,6 @@
 {% extends "pages/public_base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}"><link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}"><link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}?v=5">{% endblock %}
 {% block content %}
 <section class="es-gallery-page{% if is_gallery_album %} es-gallery-album{% endif %}">
   <nav class="es-breadcrumbs" aria-label="Хлебные крошки">
@@ -16,30 +16,43 @@
   {% if is_gallery_catalog %}
     <div class="es-gallery-grid">
       {% for card in document.cards %}
-        <a class="es-gallery-card" href="{{ card.target }}">
-          <img src="{{ card.cover.url }}" alt="{{ card.cover.alt }}"{% if card.cover.width %} width="{{ card.cover.width }}" height="{{ card.cover.height }}"{% endif %} loading="lazy">
-          <span><strong>{{ card.label }}</strong><small>{{ card.photo_count }} фото</small><i aria-hidden="true">↗</i></span>
-        </a>
+        <div class="es-gallery-card-wrap" data-gallery-viewer>
+          <button type="button" class="es-gallery-card" data-gallery-open="0" aria-haspopup="dialog">
+            <span class="es-gallery-card-media"><img src="{{ card.cover.url }}" alt="{{ card.cover.alt }}"{% if card.cover.width %} width="{{ card.cover.width }}" height="{{ card.cover.height }}"{% endif %} loading="lazy"></span>
+            <span><strong>{{ card.label }}</strong><small>{{ card.photo_count }} фото</small><i aria-hidden="true">↗</i></span>
+          </button>
+          <dialog class="es-gallery-dialog" aria-labelledby="es-gallery-dialog-title-{{ forloop.counter }}" data-gallery-dialog>
+            <header><div><p>ФОТОГАЛЕРЕЯ РАБОТ</p><h2 id="es-gallery-dialog-title-{{ forloop.counter }}">{{ card.label }}</h2></div><button type="button" class="es-gallery-close" data-gallery-close aria-label="Закрыть галерею">×</button></header>
+            <div class="es-gallery-stage">
+              {% for photo in card.photos %}<img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} hidden loading="lazy"{% endif %} data-gallery-photo>{% endfor %}
+              <button type="button" class="es-gallery-arrow es-gallery-prev" data-gallery-prev aria-label="Предыдущее фото">←</button>
+              <button type="button" class="es-gallery-arrow es-gallery-next" data-gallery-next aria-label="Следующее фото">→</button>
+            </div>
+            <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ card.photos|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for photo in card.photos %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ photo.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
+          </dialog>
+        </div>
       {% endfor %}
     </div>
     {% if document.is_second_page %}<nav class="es-gallery-pagination" aria-label="Страницы галереи"><a href="/gallery-of-works/">← Все работы</a></nav>{% endif %}
   {% else %}
-    <div class="es-gallery-photos" data-gallery-grid>
-      {% for photo in document.photos %}
-        <figure><button type="button" data-gallery-open="{{ forloop.counter0 }}" aria-label="Открыть фото {{ forloop.counter }} из {{ forloop.revcounter|add:forloop.counter0 }}"><img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} loading="lazy"{% endif %}></button></figure>
-      {% endfor %}
-    </div>
-    <dialog class="es-gallery-dialog" aria-labelledby="es-gallery-dialog-title" data-gallery-dialog>
-      <header><div><p>ФОТОГАЛЕРЕЯ РАБОТ</p><h2 id="es-gallery-dialog-title">{{ document.h1 }}</h2></div><button type="button" class="es-gallery-close" data-gallery-close aria-label="Закрыть галерею">×</button></header>
-      <div class="es-gallery-stage">
-        {% for photo in document.photos %}<img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} hidden loading="lazy"{% endif %} data-gallery-photo>{% endfor %}
-        <button type="button" class="es-gallery-arrow es-gallery-prev" data-gallery-prev aria-label="Предыдущее фото">←</button>
-        <button type="button" class="es-gallery-arrow es-gallery-next" data-gallery-next aria-label="Следующее фото">→</button>
+    <div data-gallery-viewer>
+      <div class="es-gallery-photos" data-gallery-grid>
+        {% for photo in document.photos %}
+          <figure><button type="button" data-gallery-open="{{ forloop.counter0 }}" aria-label="Открыть фото {{ forloop.counter }} из {{ forloop.revcounter|add:forloop.counter0 }}"><img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} loading="lazy"{% endif %}></button></figure>
+        {% endfor %}
       </div>
-      <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ document.photos|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for photo in document.photos %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ photo.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
-    </dialog>
+      <dialog class="es-gallery-dialog" aria-labelledby="es-gallery-dialog-title" data-gallery-dialog>
+        <header><div><p>ФОТОГАЛЕРЕЯ РАБОТ</p><h2 id="es-gallery-dialog-title">{{ document.h1 }}</h2></div><button type="button" class="es-gallery-close" data-gallery-close aria-label="Закрыть галерею">×</button></header>
+        <div class="es-gallery-stage">
+          {% for photo in document.photos %}<img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} hidden loading="lazy"{% endif %} data-gallery-photo>{% endfor %}
+          <button type="button" class="es-gallery-arrow es-gallery-prev" data-gallery-prev aria-label="Предыдущее фото">←</button>
+          <button type="button" class="es-gallery-arrow es-gallery-next" data-gallery-next aria-label="Следующее фото">→</button>
+        </div>
+        <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ document.photos|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for photo in document.photos %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ photo.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
+      </dialog>
+    </div>
     <p class="es-gallery-back"><a href="/gallery-of-works/">← Все работы</a></p>
   {% endif %}
 </section>
 {% endblock %}
-{% block extra_body %}{% if is_gallery_album %}<script defer src="{% static 'pages/public_gallery.js' %}"></script>{% endif %}{% endblock %}
+{% block extra_body %}<script defer src="{% static 'pages/public_gallery.js' %}?v=5"></script>{% endblock %}

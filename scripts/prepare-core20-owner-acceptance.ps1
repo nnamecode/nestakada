@@ -6,6 +6,7 @@ param(
     [switch]$RecoverGenerationDiagnostic,
     [switch]$DisposableCloneRemediation,
     [switch]$OwnerEvidenceRecapture,
+    [switch]$OwnerProjectionEvidenceRecapture,
     [switch]$OwnerInteractivePreview
 )
 
@@ -58,7 +59,10 @@ $expectedCloneExternalKasperskyFailureRun = '74965e97-7c43-4c1a-8bf9-f0e3282ce32
 $expectedCloneLatestBrokenImagesFailureRun = 'a7e7e15d-0c3c-48ba-9cb4-e11a7324fd0b'
 $expectedCloneBrowserTimeoutRun = 'b38d54e1-2697-4ddc-8c19-35a16551427d'
 $expectedOwnerEvidenceRun = '150f756a-8d63-40f8-a1fa-da2024a2090f'
+$expectedOwnerEvidenceStoppedDbFailureRun = '5865a448-a8c8-4293-bd55-f1ce0d2b599c'
 $expectedOwnerEvidenceManifestSha = '488d7836ba6c9a696dc8ff4e7715135b3ca25dbe0d994b36232ebb4b35f8d215'
+$expectedProjectionEvidenceRun = '7ba441f8-6490-468b-a68b-7f51175b2f6a'
+$expectedProjectionEvidenceManifestSha = '5feb023110bad4701bc390bbd84776d20386bc09ce81eb812b97c44b1f90e14d'
 $expectedOwnerEvidenceNames = @(
     'manifest.json',
     'MAP-001-desktop.png', 'MAP-001-mobile.png',
@@ -75,11 +79,22 @@ $preCapture = Join-Path $staging 'pre'
 $postCapture = Join-Path $staging 'post'
 $sourceGuardPrePath = Join-Path $staging 'source-pre'
 $sourceGuardPostPath = Join-Path $staging 'source-post'
+$baseCapture = Join-Path $staging 'base-capture'
+$cloneMedia = Join-Path $staging 'clone-media'
+$ownerProjectionAuthority = Join-Path $staging 'owner-projection-authority'
+$ownerProjectionProbeAuthority = Join-Path $staging 'owner-projection-probe-authority'
 $processRoot = Join-Path $staging 'process'
+$baseCaptureContainer = "nestakada-core20-base-$runToken"
 $preCaptureContainer = "nestakada-core20-pre-$runToken"
 $postCaptureContainer = "nestakada-core20-post-$runToken"
 $sourceGuardPreContainer = "nestakada-core20-source-pre-$runToken"
 $sourceGuardPostContainer = "nestakada-core20-source-post-$runToken"
+$mediaPackContainer = "nestakada-core20-media-pack-$runToken"
+$mediaRestoreContainer = "nestakada-core20-media-restore-$runToken"
+$ownerProjectionProbeContainer = "nestakada-core20-owner-projection-probe-$runToken"
+$ownerProjectionApplyContainer = "nestakada-core20-owner-projection-apply-$runToken"
+$ownerProjectionVerifyContainer = "nestakada-core20-owner-projection-verify-$runToken"
+$ownerProjectionPostVerifyContainer = "nestakada-core20-owner-projection-postverify-$runToken"
 $cloneMigrationContainer = "nestakada-core20-migrate-$runToken"
 $cloneDatabase = "estakada_core20_$runToken"
 $cloneApp = "nestakada-core20-app-$runToken"
@@ -87,11 +102,18 @@ $cloneIngress = "nestakada-core20-ingress-$runToken"
 $cloneAppAlias = "core20-app-$runToken"
 $previewNetwork = "nestakada-core20-preview-$runToken"
 $cloneNginxConfig = Join-Path $staging 'nginx.conf'
+$sourceMedia = Join-Path $repo 'work\rb5-home-preview\media'
+$clonePreviewMedia = if ($OwnerProjectionEvidenceRecapture) { $cloneMedia } else { $sourceMedia }
+$serviceMediaSource = Join-Path $repo 'media\design-concepts\services-v4'
+$mediaTool = Join-Path $repo 'tools\rebuild7_media.py'
+$ownerProjectionTool = Join-Path $repo 'tools\rebuild7_owner_preview_projection.py'
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $evidenceParent = [IO.Path]::GetFullPath((Join-Path $tempRoot 'estakada-core20-owner-acceptance'))
 $evidence = [IO.Path]::GetFullPath((Join-Path $evidenceParent $runId))
-$ownerAuthorityRequested = $OwnerEvidenceRecapture -or $OwnerInteractivePreview
+$ownerAuthorityRequested = $OwnerEvidenceRecapture -or $OwnerProjectionEvidenceRecapture -or $OwnerInteractivePreview
 $disposableCloneRequested = $DisposableCloneRemediation -or $ownerAuthorityRequested
+$ownerAuthorityRun = if ($OwnerProjectionEvidenceRecapture) { $expectedProjectionEvidenceRun } else { $expectedOwnerEvidenceRun }
+$ownerAuthorityManifestSha = if ($OwnerProjectionEvidenceRecapture) { $expectedProjectionEvidenceManifestSha } else { $expectedOwnerEvidenceManifestSha }
 $session = "core20-$runToken"
 $lock = $null
 $lockOwned = $false
@@ -100,6 +122,7 @@ $boundaryAdmitted = $false
 $recoveredFailureRun = ''
 $recoveryNeedsDbStart = $false
 $dbStartedByRecovery = $false
+$restoreStoppedDbAfterRun = $false
 $browserOpened = $false
 $appStarted = $false
 $ingressStarted = $false
@@ -115,6 +138,9 @@ $preProjection = $null
 $postProjection = $null
 $sourceGuardPre = $null
 $sourceGuardPost = $null
+$ownerProjectionFiles = 0
+$ownerProjectionBytes = 0L
+$ownerProjectionSha256 = ''
 $cloneDatabaseCreated = $false
 $cloneDatabaseOid = ''
 $cloneAppStarted = $false
@@ -558,6 +584,18 @@ function Stop-ExactPreviewContainer([string]$Name, [string]$ExpectedId) {
     if ([string]$after.Id -cne $ExpectedId -or [bool]$after.State.Running) { Fail-Core20 'CORE20_PREVIEW_BITMAP_UNCERTAIN' }
 }
 
+function Stop-ExactSourceDatabase {
+    $item = Read-Container $dbContainer
+    if ([string]$item.Id -cne $expectedDbId -or [string]$item.Image -cne $expectedDbImage) {
+        Fail-Core20 'CORE20_SOURCE_DB_IDENTITY_INVALID'
+    }
+    if ([bool]$item.State.Running) { Invoke-Docker @('stop', '--time', '10', $expectedDbId) 30000 | Out-Null }
+    $after = Read-Container $dbContainer
+    if ([string]$after.Id -cne $expectedDbId -or [string]$after.Image -cne $expectedDbImage -or [bool]$after.State.Running) {
+        Fail-Core20 'CORE20_SOURCE_DB_STOP_FAILED'
+    }
+}
+
 function Remove-OwnedCaptureContainer([string]$Name) {
     if ($Name -notmatch "^nestakada-core20-(pre|post)-$runToken$") { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
     $rows = @(Invoke-Docker @('ps', '-a', '--filter', "name=^/$Name$", '--format', '{{.Names}}'))
@@ -575,6 +613,101 @@ function Remove-OwnedCaptureContainer([string]$Name) {
     $remainingByName = @(Invoke-Docker @('ps', '-a', '--filter', "name=^/$Name$", '--format', '{{.Names}}'))
     $remainingById = @(Invoke-Docker @('ps', '-a', '--no-trunc', '--filter', "id=$exactId", '--format', '{{.ID}}'))
     if ($remainingByName.Count -ne 0 -or $remainingById.Count -ne 0) { Fail-Core20 'CORE20_CLEANUP_UNCERTAIN' }
+}
+
+function Assert-ExactStringArray([object[]]$Actual, [string[]]$Expected, [string]$Code = 'CORE20_CLEANUP_SCOPE_INVALID') {
+    if ($Actual.Count -ne $Expected.Count) { Fail-Core20 $Code }
+    for ($index = 0; $index -lt $Expected.Count; $index++) {
+        if ([string]$Actual[$index] -cne $Expected[$index]) { Fail-Core20 $Code }
+    }
+}
+
+function Assert-ExactBindMounts([object]$Item, [hashtable]$Expected) {
+    $mounts = @($Item.Mounts)
+    if ($mounts.Count -ne $Expected.Count) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    foreach ($mount in $mounts) {
+        $destination = [string]$mount.Destination
+        if ([string]$mount.Type -cne 'bind' -or !$Expected.ContainsKey($destination)) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+        $rule = $Expected[$destination]
+        if ([IO.Path]::GetFullPath([string]$mount.Source) -cne [IO.Path]::GetFullPath([string]$rule.source) -or
+            [bool]$mount.RW -ne [bool]$rule.rw) {
+            Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+        }
+    }
+}
+
+function Assert-ExactApplicationEnvironment([object]$Item, [hashtable]$Expected) {
+    $actual = @{}
+    foreach ($entry in @($Item.Config.Env)) {
+        $parts = ([string]$entry).Split('=', 2)
+        if ($parts.Count -ne 2 -or $parts[0] -eq '' -or $actual.ContainsKey($parts[0])) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+        $actual[$parts[0]] = $parts[1]
+    }
+    $controlledNames = @('PYTHONDONTWRITEBYTECODE','PYTHONPATH','DJANGO_SETTINGS_MODULE','DATABASE_URL')
+    foreach ($name in @($actual.Keys)) {
+        if (($name.StartsWith('ESTAKADA_', [StringComparison]::Ordinal) -or $name -in $controlledNames) -and !$Expected.ContainsKey($name)) {
+            Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+        }
+    }
+    foreach ($name in @($Expected.Keys)) {
+        if (!$actual.ContainsKey($name) -or [string]$actual[$name] -cne [string]$Expected[$name]) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    }
+}
+
+function Assert-ExactHelperHost(
+    [object]$Item, [string]$NetworkMode, [long]$Memory, [long]$NanoCpus, [long]$PidsLimit, [hashtable]$Environment
+) {
+    if (![bool]$Item.HostConfig.AutoRemove -or ![bool]$Item.HostConfig.ReadonlyRootfs -or
+        [string]$Item.Config.User -cne '10001:10001' -or [string]$Item.HostConfig.NetworkMode -cne $NetworkMode -or
+        [long]$Item.HostConfig.Memory -ne $Memory -or [long]$Item.HostConfig.NanoCpus -ne $NanoCpus -or
+        [long]$Item.HostConfig.PidsLimit -ne $PidsLimit -or
+        [bool]$Item.HostConfig.Privileged -or [bool]$Item.HostConfig.PublishAllPorts -or
+        [string]$Item.HostConfig.RestartPolicy.Name -cne 'no' -or [int]$Item.HostConfig.RestartPolicy.MaximumRetryCount -ne 0 -or
+        @($Item.HostConfig.PortBindings.PSObject.Properties).Count -ne 0 -or @($Item.Config.ExposedPorts.PSObject.Properties).Count -ne 0 -or
+        @($Item.Config.Entrypoint).Count -ne 0 -or
+        @($Item.HostConfig.Tmpfs.PSObject.Properties).Count -ne 1 -or
+        [string]$Item.HostConfig.Tmpfs.'/tmp' -cne 'rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777') {
+        Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+    }
+    Assert-ExactStringArray @($Item.HostConfig.CapDrop) @('ALL')
+    Assert-ExactStringArray @($Item.HostConfig.SecurityOpt) @('no-new-privileges:true')
+    Assert-ExactApplicationEnvironment $Item $Environment
+}
+
+function Remove-OwnedBaseCaptureContainer {
+    $rows = @(Invoke-Docker @('ps', '-a', '--filter', "name=^/$baseCaptureContainer$", '--format', '{{.Names}}'))
+    if ($rows.Count -eq 0) { return }
+    if ($rows.Count -ne 1 -or [string]$rows[0] -cne $baseCaptureContainer) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    $item = Read-Container $baseCaptureContainer
+    if ([string]$item.Name -cne "/$baseCaptureContainer" -or [string]$item.Image -cne $expectedAppImage -or
+        [string]$item.Config.Labels.'estakada.scope' -cne 'core20-disposable-clone' -or
+        [string]$item.Config.Labels.'estakada.run' -cne $runToken -or [string]$item.Config.Labels.'estakada.role' -cne 'base-capture') {
+        Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+    }
+    Assert-ExactHelperHost $item $dbNetwork 805306368 1000000000 128 @{
+        PYTHONDONTWRITEBYTECODE = '1'; PYTHONPATH = '/app'; DJANGO_SETTINGS_MODULE = 'config.settings.local_restore'
+        ESTAKADA_LOCAL_RESTORE = '1'; ESTAKADA_APP_IMAGE_DIGEST = $expectedAppImage
+        ESTAKADA_DJANGO_SECRET = 'core20-ephemeral-only'; ESTAKADA_ALLOWED_HOSTS = 'localhost,127.0.0.1,testserver'
+        ESTAKADA_PUBLIC_ORIGIN = 'http://localhost:8000'; ESTAKADA_SEO_ROBOTS_PROFILE = 'deny-all'
+        ESTAKADA_DB_NAME = $cloneDatabase; ESTAKADA_DB_USER = 'app_migrator'
+        ESTAKADA_DB_PASSWORD_FILE = '/run/secrets/db-password'; ESTAKADA_DB_HOST = 'db'; ESTAKADA_DB_PORT = '5432'
+        ESTAKADA_DB_SSLROOTCERT = '/run/secrets/database-ca'
+    }
+    Assert-ExactStringArray @($item.Config.Cmd) @('python','-B','/tools/rebuild7_generation.py','capture')
+    Assert-ExactBindMounts $item @{
+        '/app' = @{ source = (Join-Path $repo 'src'); rw = $false }
+        '/project' = @{ source = $repo; rw = $false }
+        '/tools/rebuild7_generation.py' = @{ source = (Join-Path $repo 'tools\rebuild7_generation.py'); rw = $false }
+        '/output' = @{ source = $baseCapture; rw = $true }
+        '/run/secrets/db-password' = @{ source = (Join-Path $private 'migrator-password'); rw = $false }
+        '/run/secrets/database-ca' = @{ source = (Join-Path $private 'database-ca'); rw = $false }
+    }
+    $exactId = [string]$item.Id
+    if ($exactId -notmatch '^[0-9a-f]{64}$') { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    Invoke-Docker @('rm', '-f', $exactId) 30000 | Out-Null
+    if (@(Invoke-Docker @('ps', '-a', '--filter', "name=^/$baseCaptureContainer$", '--format', '{{.Names}}')).Count -ne 0) {
+        Fail-Core20 'CORE20_CLEANUP_UNCERTAIN'
+    }
 }
 
 function Remove-OwnedSourceGuardContainer([string]$Name) {
@@ -619,7 +752,7 @@ function Assert-OwnedCloneContainer([string]$Name, [string]$Role, [string]$Image
         app { @{ '/app' = (Join-Path $repo 'src'); '/run/secrets/db-password' = (Join-Path $private 'migrator-password'); '/run/secrets/database-ca' = (Join-Path $private 'database-ca') } }
         ingress { @{
             '/etc/nginx/nginx.conf' = $cloneNginxConfig
-            '/srv/public-media' = (Join-Path $repo 'work\rb5-home-preview\media')
+            '/srv/public-media' = $clonePreviewMedia
             '/srv/static' = (Join-Path $repo 'src\modules\pages\static')
         } }
     }
@@ -680,8 +813,15 @@ function Remove-OwnedCloneContainer([string]$Name, [string]$Role, [string]$Image
 
 function Invoke-Capture([string]$Name, [string]$OutputPath, [string]$Database = $sourceDatabase) {
     if ($Database -cne $sourceDatabase -and $Database -cne $cloneDatabase) { Fail-Core20 'CORE20_DATABASE_SCOPE_INVALID' }
-    $args = @(
-        'run', '--rm', '--name', $Name, '--network', $dbNetwork,
+    $args = @('run', '--rm', '--name', $Name)
+    if ($Name -ceq $baseCaptureContainer) {
+        if (!$OwnerProjectionEvidenceRecapture -or $OutputPath -cne $baseCapture -or $Database -cne $cloneDatabase) {
+            Fail-Core20 'CORE20_CAPTURE_SCOPE_INVALID'
+        }
+        $args += @('--label', 'estakada.scope=core20-disposable-clone', '--label', "estakada.run=$runToken", '--label', 'estakada.role=base-capture')
+    }
+    $args += @(
+        '--network', $dbNetwork,
         '--read-only', '--user', '10001:10001',
         '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
@@ -736,6 +876,178 @@ function Invoke-SourceGuard([string]$Name, [string]$OutputPath) {
     $path = Join-Path $OutputPath 'source-guard.json'
     Assert-RegularFile $path
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Invoke-CloneMediaProjection {
+    $common = @(
+        '--network', 'none', '--read-only', '--user', '10001:10001',
+        '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+        '--memory', '768m', '--cpus', '1.0', '--pids-limit', '64',
+        '--env', 'PYTHONDONTWRITEBYTECODE=1',
+        '--mount', "type=bind,source=$mediaTool,target=/tools/rebuild7_media.py,readonly"
+    )
+    $packArgs = @(
+        'run', '--rm', '--name', $mediaPackContainer,
+        '--label', 'estakada.scope=core20-disposable-clone', '--label', "estakada.run=$runToken", '--label', 'estakada.role=media-pack'
+    ) + $common + @(
+        '--mount', "type=bind,source=$sourceMedia,target=/media-source,readonly",
+        '--mount', "type=bind,source=$baseCapture,target=/authority,readonly",
+        '--mount', "type=bind,source=$baseCapture,target=/output",
+        $expectedAppImage, 'python', '-B', '/tools/rebuild7_media.py', 'pack'
+    )
+    $pack = @(Invoke-Docker $packArgs 300000)
+    if ($pack.Count -ne 1 -or [string]$pack[0] -cne 'R7_MEDIA_PACK_OK files=265 bytes=48667032') {
+        Fail-Core20 'CORE20_MEDIA_PROJECTION_FAILED'
+    }
+    $restoreArgs = @(
+        'run', '--rm', '--name', $mediaRestoreContainer,
+        '--label', 'estakada.scope=core20-disposable-clone', '--label', "estakada.run=$runToken", '--label', 'estakada.role=media-restore'
+    ) + $common + @(
+        '--mount', "type=bind,source=$baseCapture,target=/authority,readonly",
+        '--mount', "type=bind,source=$cloneMedia,target=/restore-media",
+        $expectedAppImage, 'python', '-B', '/tools/rebuild7_media.py', 'verify'
+    )
+    $restore = @(Invoke-Docker $restoreArgs 300000)
+    if ($restore.Count -ne 1 -or [string]$restore[0] -cne 'R7_MEDIA_RESTORE_OK files=265 bytes=48667032') {
+        Fail-Core20 'CORE20_MEDIA_PROJECTION_FAILED'
+    }
+}
+
+function Invoke-OwnerProjection([ValidateSet('probe','apply','verify','postverify')][string]$Mode) {
+    $toolMode = if ($Mode -ceq 'postverify') { 'verify' } else { $Mode }
+    $name = switch ($Mode) {
+        probe { $ownerProjectionProbeContainer }
+        apply { $ownerProjectionApplyContainer }
+        verify { $ownerProjectionVerifyContainer }
+        postverify { $ownerProjectionPostVerifyContainer }
+    }
+    $authority = if ($Mode -ceq 'probe') { $ownerProjectionProbeAuthority } else { $ownerProjectionAuthority }
+    $authorityMount = "type=bind,source=$authority,target=/projection-authority"
+    $mediaMount = "type=bind,source=$cloneMedia,target=/restore-media"
+    if ($Mode -in @('verify','postverify')) { $authorityMount += ',readonly' }
+    if ($Mode -in @('probe','verify','postverify')) { $mediaMount += ',readonly' }
+    $args = @(
+        'run', '--rm', '--name', $name,
+        '--label', 'estakada.scope=core20-disposable-clone', '--label', "estakada.run=$runToken", '--label', "estakada.role=owner-projection-$Mode",
+        '--network', $dbNetwork, '--read-only', '--user', '10001:10001',
+        '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+        '--memory', '768m', '--cpus', '1.0', '--pids-limit', '128',
+        '--env', 'PYTHONDONTWRITEBYTECODE=1', '--env', 'PYTHONPATH=/app',
+        '--env', 'DJANGO_SETTINGS_MODULE=config.settings.local_restore', '--env', 'ESTAKADA_LOCAL_RESTORE=1',
+        '--env', 'ESTAKADA_DJANGO_SECRET=core20-owner-projection-ephemeral-only',
+        '--env', 'ESTAKADA_ALLOWED_HOSTS=localhost,127.0.0.1,testserver',
+        '--env', 'ESTAKADA_PUBLIC_ORIGIN=http://127.0.0.1:18085', '--env', 'ESTAKADA_SEO_ROBOTS_PROFILE=deny-all',
+        '--env', "ESTAKADA_DB_NAME=$cloneDatabase", '--env', 'ESTAKADA_DB_USER=app_migrator',
+        '--env', 'ESTAKADA_DB_PASSWORD_FILE=/run/secrets/db-password', '--env', 'ESTAKADA_DB_HOST=db',
+        '--env', 'ESTAKADA_DB_PORT=5432', '--env', 'ESTAKADA_DB_SSLROOTCERT=/run/secrets/database-ca',
+        '--mount', "type=bind,source=$repo\src,target=/app,readonly",
+        '--mount', "type=bind,source=$serviceMediaSource,target=/source-authority/media/design-concepts/services-v4,readonly",
+        '--mount', "type=bind,source=$ownerProjectionTool,target=/tools/rebuild7_owner_preview_projection.py,readonly",
+        '--mount', "type=bind,source=$baseCapture,target=/base-authority,readonly",
+        '--mount', $authorityMount, '--mount', $mediaMount,
+        '--mount', "type=bind,source=$private\migrator-password,target=/run/secrets/db-password,readonly",
+        '--mount', "type=bind,source=$private\database-ca,target=/run/secrets/database-ca,readonly"
+    )
+    if ($Mode -in @('probe','apply')) { $args += @('--env', 'ESTAKADA_RESTORE_VERIFY_WRITE=1') }
+    $args += @($expectedAppImage, 'python', '-B', '/tools/rebuild7_owner_preview_projection.py', $toolMode)
+    $result = @(Invoke-Docker $args 300000)
+    if ($Mode -ceq 'probe') {
+        if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback') {
+            Fail-Core20 'CORE20_OWNER_PROJECTION_FAILED'
+        }
+        return [ordered]@{ probe = 'PASS' }
+    }
+    $pattern = "^R7_OWNER_PROJECTION_$($toolMode.ToUpperInvariant())_OK assets=58 files=58 usages=58 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
+    $match = if ($result.Count -eq 1) { [regex]::Match([string]$result[0], $pattern) } else { $null }
+    if ($null -eq $match -or !$match.Success -or [int]$match.Groups['files'].Value -ne 323 -or [long]$match.Groups['bytes'].Value -ne 59198510) {
+        Fail-Core20 'CORE20_OWNER_PROJECTION_FAILED'
+    }
+    return [ordered]@{
+        files = [int]$match.Groups['files'].Value
+        bytes = [long]$match.Groups['bytes'].Value
+        sha256 = [string]$match.Groups['sha'].Value
+    }
+}
+
+function Remove-OwnedEphemeralHelper([string]$Name, [string]$Role, [string]$ToolPath, [string]$Mode) {
+    $roleAuthority = @{
+        'media-pack' = @($mediaPackContainer, '/tools/rebuild7_media.py', 'pack')
+        'media-restore' = @($mediaRestoreContainer, '/tools/rebuild7_media.py', 'verify')
+        'owner-projection-probe' = @($ownerProjectionProbeContainer, '/tools/rebuild7_owner_preview_projection.py', 'probe')
+        'owner-projection-apply' = @($ownerProjectionApplyContainer, '/tools/rebuild7_owner_preview_projection.py', 'apply')
+        'owner-projection-verify' = @($ownerProjectionVerifyContainer, '/tools/rebuild7_owner_preview_projection.py', 'verify')
+        'owner-projection-postverify' = @($ownerProjectionPostVerifyContainer, '/tools/rebuild7_owner_preview_projection.py', 'verify')
+    }
+    if (!$roleAuthority.ContainsKey($Role) -or $Name -cne $roleAuthority[$Role][0] -or
+        $ToolPath -cne $roleAuthority[$Role][1] -or $Mode -cne $roleAuthority[$Role][2]) {
+        Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+    }
+    $rows = @(Invoke-Docker @('ps', '-a', '--filter', "name=^/$Name$", '--format', '{{.Names}}'))
+    if ($rows.Count -eq 0) { return }
+    if ($rows.Count -ne 1 -or [string]$rows[0] -cne $Name) { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    $item = Read-Container $Name
+    if ([string]$item.Name -cne "/$Name" -or [string]$item.Image -cne $expectedAppImage -or
+        [string]$item.Config.Labels.'estakada.scope' -cne 'core20-disposable-clone' -or
+        [string]$item.Config.Labels.'estakada.run' -cne $runToken -or [string]$item.Config.Labels.'estakada.role' -cne $Role -or
+        ($Role.StartsWith('media-') -and $ToolPath -cne '/tools/rebuild7_media.py') -or
+        ($Role.StartsWith('owner-projection-') -and $ToolPath -cne '/tools/rebuild7_owner_preview_projection.py')) {
+        Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID'
+    }
+    $networkMode = if ($Role.StartsWith('media-')) { 'none' } else { $dbNetwork }
+    $pidsLimit = if ($Role.StartsWith('media-')) { 64L } else { 128L }
+    $expectedEnvironment = if ($Role.StartsWith('media-')) {
+        @{ PYTHONDONTWRITEBYTECODE = '1' }
+    } else {
+        $value = @{
+            PYTHONDONTWRITEBYTECODE = '1'; PYTHONPATH = '/app'; DJANGO_SETTINGS_MODULE = 'config.settings.local_restore'
+            ESTAKADA_LOCAL_RESTORE = '1'; ESTAKADA_DJANGO_SECRET = 'core20-owner-projection-ephemeral-only'
+            ESTAKADA_ALLOWED_HOSTS = 'localhost,127.0.0.1,testserver'; ESTAKADA_PUBLIC_ORIGIN = 'http://127.0.0.1:18085'
+            ESTAKADA_SEO_ROBOTS_PROFILE = 'deny-all'; ESTAKADA_DB_NAME = $cloneDatabase; ESTAKADA_DB_USER = 'app_migrator'
+            ESTAKADA_DB_PASSWORD_FILE = '/run/secrets/db-password'; ESTAKADA_DB_HOST = 'db'; ESTAKADA_DB_PORT = '5432'
+            ESTAKADA_DB_SSLROOTCERT = '/run/secrets/database-ca'
+        }
+        if ($Role -in @('owner-projection-probe','owner-projection-apply')) { $value.ESTAKADA_RESTORE_VERIFY_WRITE = '1' }
+        $value
+    }
+    Assert-ExactHelperHost $item $networkMode 805306368 1000000000 $pidsLimit $expectedEnvironment
+    Assert-ExactStringArray @($item.Config.Cmd) @('python','-B',$ToolPath,$Mode)
+    $expectedMounts = switch ($Role) {
+        'media-pack' { @{
+            '/tools/rebuild7_media.py' = @{ source = $mediaTool; rw = $false }
+            '/media-source' = @{ source = $sourceMedia; rw = $false }
+            '/authority' = @{ source = $baseCapture; rw = $false }
+            '/output' = @{ source = $baseCapture; rw = $true }
+        } }
+        'media-restore' { @{
+            '/tools/rebuild7_media.py' = @{ source = $mediaTool; rw = $false }
+            '/authority' = @{ source = $baseCapture; rw = $false }
+            '/restore-media' = @{ source = $cloneMedia; rw = $true }
+        } }
+        default {
+            $projectionAuthoritySource = if ($Role -ceq 'owner-projection-probe') { $ownerProjectionProbeAuthority } else { $ownerProjectionAuthority }
+            $projectionAuthorityRw = $Role -in @('owner-projection-probe','owner-projection-apply')
+            $mediaRw = $Role -ceq 'owner-projection-apply'
+            @{
+                '/app' = @{ source = (Join-Path $repo 'src'); rw = $false }
+                '/source-authority/media/design-concepts/services-v4' = @{ source = $serviceMediaSource; rw = $false }
+                '/tools/rebuild7_owner_preview_projection.py' = @{ source = $ownerProjectionTool; rw = $false }
+                '/base-authority' = @{ source = $baseCapture; rw = $false }
+                '/projection-authority' = @{ source = $projectionAuthoritySource; rw = $projectionAuthorityRw }
+                '/restore-media' = @{ source = $cloneMedia; rw = $mediaRw }
+                '/run/secrets/db-password' = @{ source = (Join-Path $private 'migrator-password'); rw = $false }
+                '/run/secrets/database-ca' = @{ source = (Join-Path $private 'database-ca'); rw = $false }
+            }
+        }
+    }
+    Assert-ExactBindMounts $item $expectedMounts
+    $exactId = [string]$item.Id
+    if ($exactId -notmatch '^[0-9a-f]{64}$') { Fail-Core20 'CORE20_CLEANUP_SCOPE_INVALID' }
+    Invoke-Docker @('rm', '-f', $exactId) 30000 | Out-Null
+    if (@(Invoke-Docker @('ps', '-a', '--filter', "name=^/$Name$", '--format', '{{.Names}}')).Count -ne 0) {
+        Fail-Core20 'CORE20_CLEANUP_UNCERTAIN'
+    }
 }
 
 function Get-CloneDatabaseCount {
@@ -913,8 +1225,8 @@ function Start-ClonePreview {
     Wait-CloneAppReadiness
     New-PreviewNetwork
 
-    $mediaSource = Join-Path $repo 'work\rb5-home-preview\media'
-    Assert-Contained $repo $mediaSource $true
+    if ($OwnerProjectionEvidenceRecapture) { Assert-Contained $staging $clonePreviewMedia $true }
+    else { Assert-Contained $repo $clonePreviewMedia $true }
     $staticSource = Join-Path $repo 'src\modules\pages\static'
     Assert-Contained $repo $staticSource $true
     Assert-PlainDirectory $staticSource
@@ -924,7 +1236,7 @@ function Start-ClonePreview {
         '--network', $previewNetwork, '--read-only', '--user', '101:101', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=32m,uid=101,gid=101,mode=1777',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--memory', '256m', '--cpus', '0.5', '--pids-limit', '64',
         '--publish', '127.0.0.1:18085:8080', '--mount', "type=bind,source=$cloneNginxConfig,target=/etc/nginx/nginx.conf,readonly",
-        '--mount', "type=bind,source=$mediaSource,target=/srv/public-media,readonly",
+        '--mount', "type=bind,source=$clonePreviewMedia,target=/srv/public-media,readonly",
         '--mount', "type=bind,source=$staticSource,target=/srv/static,readonly", '--entrypoint', 'nginx',
         $expectedIngressImage, '-g', 'daemon off;'
     )
@@ -979,6 +1291,7 @@ function Assert-ClonePreviewBoundary {
     $static = @($ingress.Mounts | Where-Object { [string]$_.Destination -ceq '/srv/static' })
     $config = @($ingress.Mounts | Where-Object { [string]$_.Destination -ceq '/etc/nginx/nginx.conf' })
     if ($appSource.Count -ne 1 -or [bool]$appSource[0].RW -or $media.Count -ne 1 -or [bool]$media[0].RW -or
+        [IO.Path]::GetFullPath([string]$media[0].Source) -cne [IO.Path]::GetFullPath($clonePreviewMedia) -or
         $static.Count -ne 1 -or [bool]$static[0].RW -or
         [IO.Path]::GetFullPath([string]$static[0].Source) -cne [IO.Path]::GetFullPath((Join-Path $repo 'src\modules\pages\static')) -or
         $config.Count -ne 1 -or [bool]$config[0].RW) { Fail-Core20 'CORE20_CLONE_PREVIEW_INVALID' }
@@ -1145,7 +1458,7 @@ function Read-ExactStreamBytes([IO.FileStream]$Stream, [string]$Code) {
 }
 
 function Assert-OwnerEvidenceRecaptureAuthority {
-    $authority = [IO.Path]::GetFullPath((Join-Path $evidenceParent $expectedOwnerEvidenceRun))
+    $authority = [IO.Path]::GetFullPath((Join-Path $evidenceParent $ownerAuthorityRun))
     if (!(Test-Path -LiteralPath $evidenceParent) -or !(Test-Path -LiteralPath $authority)) {
         Fail-Core20 'CORE20_RECAPTURE_AUTHORITY_MISSING'
     }
@@ -1166,12 +1479,12 @@ function Assert-OwnerEvidenceRecaptureAuthority {
     }
     $manifestBytes = Read-ExactStreamBytes $streams['manifest.json'] 'CORE20_RECAPTURE_AUTHORITY_INVALID'
     $manifestSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($manifestBytes)).ToLowerInvariant()
-    if ($manifestSha -cne $expectedOwnerEvidenceManifestSha) {
+    if ($manifestSha -cne $ownerAuthorityManifestSha) {
         Fail-Core20 'CORE20_RECAPTURE_AUTHORITY_INVALID'
     }
     $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
     if ([string]$manifest.schema -cne 'estakada.core20-owner-evidence-v2' -or
-        [string]$manifest.runId -cne $expectedOwnerEvidenceRun -or
+        [string]$manifest.runId -cne $ownerAuthorityRun -or
         [int]$manifest.readiness.status -ne 200 -or [int]$manifest.browser.productExternalRequests -ne 0 -or
         ![bool]$manifest.acceptanceProjection.equal -or ![bool]$manifest.sourceGuard.equal -or
         @($manifest.screenshots).Count -ne 11) {
@@ -1229,9 +1542,9 @@ if (!valid) throw new Error('fixed-background-projection');
 }
 
 try {
-    $requestedModes = @($RecoverStoppedSource, $RecoverGenerationDiagnostic, $DisposableCloneRemediation, $OwnerEvidenceRecapture, $OwnerInteractivePreview)
+    $requestedModes = @($RecoverStoppedSource, $RecoverGenerationDiagnostic, $DisposableCloneRemediation, $OwnerEvidenceRecapture, $OwnerProjectionEvidenceRecapture, $OwnerInteractivePreview)
     if (@($requestedModes | Where-Object { $_ }).Count -gt 1) { Fail-Core20 'CORE20_RECOVERY_MODE_INVALID' }
-    $recoveryRequested = $RecoverStoppedSource -or $RecoverGenerationDiagnostic -or $DisposableCloneRemediation
+    $recoveryRequested = $RecoverStoppedSource -or $RecoverGenerationDiagnostic -or $DisposableCloneRemediation -or $OwnerEvidenceRecapture
     $workParent = Join-Path $repo 'work'
     foreach ($path in @($repo, $workParent, $private, (Join-Path $repo 'src'))) {
         if (!(Test-Path -LiteralPath $path)) { Fail-Core20 'CORE20_PATH_INVALID' }
@@ -1252,6 +1565,18 @@ try {
     Assert-PinnedFile $playwrightLock '860307fabc62b83b8b4d8f1a3a189a59e900675e345f3a9f8aac817469f5fc7c'
     Assert-PinnedFile $playwrightModulesLock '175cec80f2291b07c7a20bd32b701b446dd205799c649a2456b4e66cca806aad'
     Assert-PinnedFile $processWrapper '9e080d2663c71e808db96fe566f0a083de9bcaf4aa025ad89187246e12ae328b'
+    if ($OwnerProjectionEvidenceRecapture) {
+        foreach ($path in @($sourceMedia, $serviceMediaSource)) {
+            if (!(Test-Path -LiteralPath $path)) { Fail-Core20 'CORE20_PATH_INVALID' }
+            Assert-PlainDirectory $path
+        }
+        foreach ($path in @($mediaTool, $ownerProjectionTool)) {
+            if (!(Test-Path -LiteralPath $path)) { Fail-Core20 'CORE20_PATH_INVALID' }
+            Assert-RegularFile $path
+        }
+        Assert-PinnedFile $mediaTool '7b48806d28ad9c7f0b35ec11d37c20f825db86ab6d24c739b2b55b16b40ce339'
+        Assert-PinnedFile $ownerProjectionTool '8d0833292ee34607c645a2c9c5d35a12ccb7d1dfdb0a9133060cb5fd1c085699'
+    }
     Assert-PinnedTree 'C:\Users\nname\AppData\Local\npm-cache\_npx\31e32ef8478fbf80\node_modules' 202 'ccb9e1e10f0cc43996878b10cea243be39c9dd77d6fe7e9f93ec05e8d7f8c246'
 
     if (!(Test-Path -LiteralPath $workRoot)) { New-Item -ItemType Directory -Path $workRoot | Out-Null }
@@ -1268,7 +1593,7 @@ try {
         $lock.Position = 0
         $reader = New-Object IO.StreamReader($lock, [Text.Encoding]::ASCII, $false, 1024, $true)
         try { $previousFailure = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($DisposableCloneRemediation) {
+        if ($DisposableCloneRemediation -or $OwnerEvidenceRecapture) {
             if (!(Test-Path -LiteralPath $failureArchiveRoot)) { Fail-Core20 'CORE20_RECOVERY_PARENT_ARCHIVE_MISSING' }
             Assert-Contained $workRoot $failureArchiveRoot
         }
@@ -1276,7 +1601,21 @@ try {
         $captureMatch = [regex]::Match($previousFailure, '^(?<run>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\r?\nrecovered-from=(?<parent>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\r?\nfailure=CORE20_OWNER_ACCEPTANCE_UNAVAILABLE cleanup=\r?\n?$')
         $diagnosticMatch = [regex]::Match($previousFailure, '^(?<run>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\r?\nrecovered-from=(?<parent>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\r?\nfailure=CORE20_CAPTURE_R7_LOCAL_GENERATION_UNAVAILABLE cleanup=\r?\n?$')
         $cloneMatch = [regex]::Match($previousFailure, '^(?<run>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\nrecovered-from=(?<parent>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\nfailure=CORE20_BROWSER_TIMEOUT cleanup=\n$')
-        if ($DisposableCloneRemediation) {
+        $ownerEvidenceStoppedDbMatch = [regex]::Match($previousFailure, '^(?<run>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\nfailure=CORE20_SOURCE_DB_NOT_RUNNING cleanup=\n$')
+        if ($OwnerEvidenceRecapture) {
+            if (!$ownerEvidenceStoppedDbMatch.Success -or
+                $ownerEvidenceStoppedDbMatch.Groups['run'].Value -cne $expectedOwnerEvidenceStoppedDbFailureRun) {
+                Fail-Core20 'CORE20_RECOVERY_LOCK_INVALID'
+            }
+            $recoveredFailureRun = $ownerEvidenceStoppedDbMatch.Groups['run'].Value
+            $recoveryNeedsDbStart = $true
+            $expectedOwnerEvidenceStoppedDbBytes = [Text.Encoding]::ASCII.GetBytes("$expectedOwnerEvidenceStoppedDbFailureRun`nfailure=CORE20_SOURCE_DB_NOT_RUNNING cleanup=`n")
+            $actualOwnerEvidenceStoppedDbBytes = [Text.Encoding]::ASCII.GetBytes($previousFailure)
+            if ($actualOwnerEvidenceStoppedDbBytes.Length -ne $expectedOwnerEvidenceStoppedDbBytes.Length) { Fail-Core20 'CORE20_RECOVERY_LOCK_INVALID' }
+            for ($index = 0; $index -lt $expectedOwnerEvidenceStoppedDbBytes.Length; $index++) {
+                if ($actualOwnerEvidenceStoppedDbBytes[$index] -ne $expectedOwnerEvidenceStoppedDbBytes[$index]) { Fail-Core20 'CORE20_RECOVERY_LOCK_INVALID' }
+            }
+        } elseif ($DisposableCloneRemediation) {
             if (!$cloneMatch.Success -or $cloneMatch.Groups['run'].Value -cne $expectedCloneBrowserTimeoutRun -or
                 $cloneMatch.Groups['parent'].Value -cne $expectedCloneLatestBrokenImagesFailureRun) {
                 Fail-Core20 'CORE20_RECOVERY_LOCK_INVALID'
@@ -1434,7 +1773,14 @@ try {
 
     New-Item -ItemType Directory -Path $staging | Out-Null
     Assert-Contained $stagingRoot $staging
-    foreach ($path in @($preCapture, $postCapture, $sourceGuardPrePath, $sourceGuardPostPath, $processRoot)) { New-Item -ItemType Directory -Path $path | Out-Null; Assert-Contained $staging $path }
+    foreach ($path in @($preCapture, $postCapture, $sourceGuardPrePath, $sourceGuardPostPath, $processRoot)) {
+        New-Item -ItemType Directory -Path $path | Out-Null; Assert-Contained $staging $path
+    }
+    if ($OwnerProjectionEvidenceRecapture) {
+        foreach ($path in @($baseCapture, $cloneMedia, $ownerProjectionAuthority, $ownerProjectionProbeAuthority)) {
+            New-Item -ItemType Directory -Path $path | Out-Null; Assert-Contained $staging $path
+        }
+    }
 
     if ($recoveryRequested) {
         $dbBefore = Read-Container $dbContainer
@@ -1448,13 +1794,45 @@ try {
         if ($recoveryNeedsDbStart -and [bool]$dbBefore.State.Running) { Fail-Core20 'CORE20_RECOVERY_BITMAP_INVALID' }
         if (!$recoveryNeedsDbStart -and ![bool]$dbBefore.State.Running) { Fail-Core20 'CORE20_RECOVERY_BITMAP_INVALID' }
         if ($recoveryNeedsDbStart) {
+            # Mark cleanup responsibility before the bounded start call: a timed-out
+            # client may still have started the already identity-checked container.
+            $dbStartedByRecovery = $true
+            $restoreStoppedDbAfterRun = [bool]$OwnerEvidenceRecapture
             try { Invoke-Docker @('start', $expectedDbId) 30000 | Out-Null } catch {}
         }
         $dbAfter = Read-Container $dbContainer
         if ([string]$dbAfter.Id -cne $expectedDbId -or [string]$dbAfter.Image -cne $expectedDbImage -or ![bool]$dbAfter.State.Running) {
             Fail-Core20 'CORE20_SOURCE_DB_START_FAILED'
         }
-        $dbStartedByRecovery = $recoveryNeedsDbStart
+        $pgDeadline = New-MonotonicDeadline 60000
+        $pgReady = $false
+        while ((Get-MonotonicRemainingMilliseconds $pgDeadline) -gt 0) {
+            try {
+                Invoke-Docker @('exec', $expectedDbId, 'pg_isready', '-h', '127.0.0.1', '-p', '5432', '-U', 'postgres', '-d', 'postgres') 5000 | Out-Null
+                $pgReady = $true
+                break
+            } catch {}
+            Start-Sleep -Milliseconds 250
+        }
+        if (!$pgReady) { Fail-Core20 'CORE20_SOURCE_DB_READINESS_FAILED' }
+    }
+
+    if ($OwnerProjectionEvidenceRecapture) {
+        $dbBefore = Read-Container $dbContainer
+        $appBefore = Read-Container $previewApp
+        $ingressBefore = Read-Container $previewIngress
+        if ([string]$dbBefore.Id -cne $expectedDbId -or [string]$dbBefore.Image -cne $expectedDbImage -or [bool]$dbBefore.State.Running -or
+            [string]$appBefore.Id -cne $expectedAppId -or [bool]$appBefore.State.Running -or
+            [string]$ingressBefore.Id -cne $expectedIngressId -or [bool]$ingressBefore.State.Running) {
+            Fail-Core20 'CORE20_RECOVERY_BITMAP_INVALID'
+        }
+        $dbStartedByRecovery = $true
+        $restoreStoppedDbAfterRun = $true
+        try { Invoke-Docker @('start', $expectedDbId) 30000 | Out-Null } catch {}
+        $dbAfter = Read-Container $dbContainer
+        if ([string]$dbAfter.Id -cne $expectedDbId -or [string]$dbAfter.Image -cne $expectedDbImage -or ![bool]$dbAfter.State.Running) {
+            Fail-Core20 'CORE20_SOURCE_DB_START_FAILED'
+        }
         $pgDeadline = New-MonotonicDeadline 60000
         $pgReady = $false
         while ((Get-MonotonicRemainingMilliseconds $pgDeadline) -gt 0) {
@@ -1475,7 +1853,7 @@ try {
         $currentOwner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $parentAcl = Get-Acl -LiteralPath $evidenceParent
         if ($parentAcl.Owner -cne $currentOwner -or !$parentAcl.AreAccessRulesCanonical) { Fail-Core20 'CORE20_EVIDENCE_OWNER_INVALID' }
-        if ($runId -ceq $expectedOwnerEvidenceRun -or (Test-Path -LiteralPath $evidence)) { Fail-Core20 'CORE20_EVIDENCE_EXISTS' }
+        if ($runId -ceq $ownerAuthorityRun -or (Test-Path -LiteralPath $evidence)) { Fail-Core20 'CORE20_EVIDENCE_EXISTS' }
         New-Item -ItemType Directory -Path $evidence | Out-Null
         $evidenceCreated = $true
         Assert-Contained $evidenceParent $evidence
@@ -1508,6 +1886,23 @@ try {
         Invoke-CloneMigration
         Assert-CloneMigrationState
         Wait-ZeroClients $cloneDatabase
+        if ($OwnerProjectionEvidenceRecapture) {
+            Invoke-Capture $baseCaptureContainer $baseCapture $cloneDatabase | Out-Null
+            Wait-ZeroClients $cloneDatabase
+            Invoke-CloneMediaProjection
+            Invoke-OwnerProjection 'probe' | Out-Null
+            $projectionApply = Invoke-OwnerProjection 'apply'
+            $ownerProjectionFiles = [int]$projectionApply.files
+            $ownerProjectionBytes = [long]$projectionApply.bytes
+            $ownerProjectionSha256 = [string]$projectionApply.sha256
+            $projectionVerify = Invoke-OwnerProjection 'verify'
+            if ([int]$projectionVerify.files -ne $ownerProjectionFiles -or
+                [long]$projectionVerify.bytes -ne $ownerProjectionBytes -or
+                [string]$projectionVerify.sha256 -cne $ownerProjectionSha256) {
+                Fail-Core20 'CORE20_OWNER_PROJECTION_FAILED'
+            }
+            Remove-OwnedBaseCaptureContainer
+        }
         $preProjection = Invoke-Capture $preCaptureContainer $preCapture $cloneDatabase
         Wait-ZeroClients $cloneDatabase
         Start-ClonePreview
@@ -1691,6 +2086,10 @@ finally {
                 try { Stop-ExactPreviewContainer $previewApp $expectedAppId; $appStarted = $false }
                 catch { $cleanupErrors.Add('app') }
             }
+            if ($OwnerProjectionEvidenceRecapture) {
+                try { Remove-OwnedBaseCaptureContainer }
+                catch { $cleanupErrors.Add('base-container') }
+            }
             try { Remove-OwnedCaptureContainer $preCaptureContainer }
             catch { $cleanupErrors.Add('pre-container') }
             try {
@@ -1711,6 +2110,29 @@ finally {
             try { Remove-OwnedCaptureContainer $postCaptureContainer }
             catch { $cleanupErrors.Add('post-container') }
             if ($disposableCloneRequested) {
+                try {
+                    if ($ownerProjectionSha256 -ne '') {
+                        $projectionPostVerify = Invoke-OwnerProjection 'postverify'
+                        if ([int]$projectionPostVerify.files -ne $ownerProjectionFiles -or
+                            [long]$projectionPostVerify.bytes -ne $ownerProjectionBytes -or
+                            [string]$projectionPostVerify.sha256 -cne $ownerProjectionSha256) {
+                            Fail-Core20 'CORE20_OWNER_PROJECTION_FAILED'
+                        }
+                    }
+                } catch { $cleanupErrors.Add('owner-projection') }
+                if ($OwnerProjectionEvidenceRecapture) {
+                    foreach ($helper in @(
+                        @($mediaPackContainer, 'media-pack', '/tools/rebuild7_media.py', 'pack'),
+                        @($mediaRestoreContainer, 'media-restore', '/tools/rebuild7_media.py', 'verify'),
+                        @($ownerProjectionProbeContainer, 'owner-projection-probe', '/tools/rebuild7_owner_preview_projection.py', 'probe'),
+                        @($ownerProjectionApplyContainer, 'owner-projection-apply', '/tools/rebuild7_owner_preview_projection.py', 'apply'),
+                        @($ownerProjectionVerifyContainer, 'owner-projection-verify', '/tools/rebuild7_owner_preview_projection.py', 'verify'),
+                        @($ownerProjectionPostVerifyContainer, 'owner-projection-postverify', '/tools/rebuild7_owner_preview_projection.py', 'verify')
+                    )) {
+                        try { Remove-OwnedEphemeralHelper $helper[0] $helper[1] $helper[2] $helper[3] }
+                        catch { $cleanupErrors.Add([string]$helper[1]) }
+                    }
+                }
                 try { Remove-DisposableCloneDatabase }
                 catch { $cleanupErrors.Add('clone-database') }
                 try { Remove-OwnedSourceGuardContainer $sourceGuardPreContainer }
@@ -1741,6 +2163,11 @@ finally {
             } catch { $cleanupErrors.Add('resources') }
         }
 
+        if ($restoreStoppedDbAfterRun) {
+            try { Stop-ExactSourceDatabase }
+            catch { $cleanupErrors.Add('source-db') }
+        }
+
         try { Remove-ExactRunDirectory $stagingRoot $staging '^[0-9a-f]{32}$' }
         catch { $cleanupErrors.Add('staging') }
         if (Test-Path -LiteralPath $staging) { $cleanupErrors.Add('staging-present') }
@@ -1749,7 +2176,7 @@ finally {
             try {
                 $manifest = [ordered]@{
                     schema = 'estakada.core20-owner-evidence-v2'; runId = $runId
-                    recovery = [ordered]@{ sourceDbStarted = $dbStartedByRecovery; archivedFailureRun = $recoveredFailureRun; disposableClone = [bool]$disposableCloneRequested; ownerEvidenceRecapture = [bool]$OwnerEvidenceRecapture; authorityRun = if ($OwnerEvidenceRecapture) { $expectedOwnerEvidenceRun } else { '' } }
+                    recovery = [ordered]@{ sourceDbStarted = $dbStartedByRecovery; archivedFailureRun = $recoveredFailureRun; disposableClone = [bool]$disposableCloneRequested; ownerEvidenceRecapture = [bool]$ownerAuthorityRequested; ownerProjectionEvidenceRecapture = [bool]$OwnerProjectionEvidenceRecapture; authorityRun = if ($ownerAuthorityRequested) { $ownerAuthorityRun } else { '' } }
                     readiness = [ordered]@{ path = '/'; status = 200; timeoutSeconds = 90; passed = $readinessPassed }
                     browser = [ordered]@{
                         productExternalRequests = 0; session = 'fresh'; loopbackOnly = $true
@@ -1788,7 +2215,7 @@ finally {
 
         if ($ownerAuthorityRequested) {
             try {
-                $authority = [IO.Path]::GetFullPath((Join-Path $evidenceParent $expectedOwnerEvidenceRun))
+                $authority = [IO.Path]::GetFullPath((Join-Path $evidenceParent $ownerAuthorityRun))
                 $authorityFiles = @(Get-ChildItem -Force -File -LiteralPath $authority)
                 $authorityDirectories = @(Get-ChildItem -Force -Directory -LiteralPath $authority)
                 if ($authorityFiles.Count -ne 12 -or $authorityDirectories.Count -ne 0 -or

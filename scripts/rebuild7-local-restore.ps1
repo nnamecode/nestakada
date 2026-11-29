@@ -90,6 +90,26 @@ $ownerProjectionMediaSha256 = ''
 
 function Fail-R7([string]$Reason = 'R7_LOCAL_RESTORE_UNAVAILABLE') { throw $Reason }
 
+function Get-CoordinatorLockCreateFailureCode([Exception]$Exception) {
+    $classified = $Exception
+    if (
+        $classified -is [Management.Automation.MethodInvocationException] -and
+        $null -ne $classified.InnerException
+    ) {
+        $classified = $classified.InnerException
+    }
+    if ($classified -is [UnauthorizedAccessException]) {
+        return 'R7_COORDINATOR_LOCK_ACCESS_DENIED'
+    }
+    if ($classified -is [IO.IOException]) {
+        $nativeCode = $classified.HResult -band 0xffff
+        if ($nativeCode -in @(80, 183)) { return 'R7_COORDINATOR_LOCK_RACE' }
+        if ($nativeCode -in @(32, 33)) { return 'R7_COORDINATOR_LOCK_IN_USE' }
+        return 'R7_COORDINATOR_LOCK_IO'
+    }
+    return 'R7_COORDINATOR_LOCK_UNEXPECTED'
+}
+
 function Invoke-Docker([string[]]$Arguments) {
     $result = @(& docker.exe @Arguments 2>&1)
     if ($LASTEXITCODE -ne 0) {
@@ -906,7 +926,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $workRoot, $stagingRoot, $resultsRoot | Out-Null
     foreach ($path in @($workRoot, $stagingRoot, $resultsRoot)) { Assert-ContainedPathChain $repo $path }
-    if (Test-Path -LiteralPath $coordinatorLockPath) { Fail-R7 'R7_COORDINATOR_LOCKED' }
+    if (Test-Path -LiteralPath $coordinatorLockPath) { Fail-R7 'R7_COORDINATOR_LOCK_PRESENT' }
     try {
         $coordinatorLock = [IO.File]::Open(
             $coordinatorLockPath,
@@ -914,7 +934,7 @@ try {
             [IO.FileAccess]::ReadWrite,
             [IO.FileShare]::None
         )
-    } catch { Fail-R7 'R7_COORDINATOR_LOCKED' }
+    } catch { Fail-R7 (Get-CoordinatorLockCreateFailureCode $_.Exception) }
     $coordinatorLockOwned = $true
     $lockBytes = [Text.Encoding]::ASCII.GetBytes("$runId`n")
     $coordinatorLock.Write($lockBytes, 0, $lockBytes.Length)

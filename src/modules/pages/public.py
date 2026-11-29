@@ -167,6 +167,7 @@ class PublicGalleryCard:
     target: str
     photo_count: int
     cover: PublicImage
+    photos: tuple[PublicImage, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +321,7 @@ class PublicHomeWork:
     photo_count_text: str
     target: str
     image: PublicImage
+    photos: tuple[PublicImage, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +495,12 @@ class _HomeSourceFact:
     prices: tuple[_HomePriceFact, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _HomeWorkGalleryProjection:
+    signature: tuple
+    photos: tuple[PublicImage, ...]
+
+
 def _home_bindings(profile: dict) -> dict[str, set[str]]:
     bindings: dict[str, set[str]] = {}
 
@@ -631,6 +639,66 @@ def _public_image(file: PublicPageMediaFile, alt: str) -> PublicImage:
     )
 
 
+def _capture_home_work_gallery(
+    item: dict,
+    sources: dict[str, _HomeSourceFact],
+    cover: PublicImage,
+) -> _HomeWorkGalleryProjection:
+    source_id = item["source_page_id"]
+    if source_id is None or not sources[source_id].present:
+        return _HomeWorkGalleryProjection(signature=(), photos=(cover,))
+    source = sources[source_id]
+    if not source.visible or source.primary_target != item["url"]:
+        raise PublicReadError("UNAVAILABLE")
+    albums = list(
+        GalleryAlbum.objects.select_related("page", "page__parent")
+        .filter(page_id=source_id)
+        .order_by("id")[:2]
+    )
+    if len(albums) != 1:
+        raise PublicReadError("UNAVAILABLE")
+    album = albums[0]
+    if (
+        type(album.generation) is not int
+        or album.generation < 1
+        or album.page.kind != PageKind.GALLERY_ALBUM
+        or not album.page.is_published
+        or album.page.parent is None
+        or album.page.parent.kind != PageKind.GALLERY_CATALOG
+        or not album.page.parent.is_published
+    ):
+        raise PublicReadError("UNAVAILABLE")
+    photos = tuple(
+        GalleryPhoto.objects.filter(album_id=album.id).order_by("position", "id")[:65]
+    )
+    if not 1 <= len(photos) <= 64:
+        raise PublicReadError("UNAVAILABLE")
+    for photo in photos:
+        photo.clean()
+    files = project_public_gallery_files([photo.asset_id for photo in photos])
+    signature = (
+        album.id,
+        album.generation,
+        album.page_id,
+        album.page.parent_id,
+        tuple((photo.id, photo.asset_id, photo.position, photo.alt) for photo in photos),
+        tuple(
+            (
+                file.asset_id,
+                file.storage_key,
+                file.mime_type,
+                file.width,
+                file.height,
+            )
+            for file in sorted(files.values(), key=lambda value: value.asset_id)
+        ),
+    )
+    return _HomeWorkGalleryProjection(
+        signature=signature,
+        photos=tuple(_public_image(files[photo.asset_id], photo.alt) for photo in photos),
+    )
+
+
 def project_home(
     page: PublicPage,
 ) -> PublicBlank | PublicHomeDocument | PublicHomeLegacyDocument:
@@ -700,17 +768,6 @@ def project_home(
             page_id=current.id,
             expected_media=media_values,
         )
-        final_sources = _capture_home_sources(profile)
-        if first_sources != final_sources:
-            raise PublicReadError("UNAVAILABLE")
-        final_page = Page.objects.select_related("content").get(pk=current.id)
-        if (
-            not final_page.is_published
-            or final_page.content.generation != content.generation
-            or final_page.content.current_hash != content.current_hash
-            or _exact_generation() != current.public_structure_generation
-        ):
-            raise PublicReadError("UNAVAILABLE")
         sources = {fact.page_id: fact for fact in first_sources}
         files = {
             str(file.asset_id): file
@@ -761,16 +818,39 @@ def project_home(
                 price_groups.append(
                     PublicHomePriceGroup(group["key"], group["label"], group["url"], tuple(rows))
                 )
-        works = tuple(
-            PublicHomeWork(
-                label=item["label"],
-                photo_count_text=item["photo_count_text"],
-                target=item["url"],
-                image=_public_image(files[item["asset_id"]], item["alt"]),
+        works_list: list[PublicHomeWork] = []
+        work_gallery_signatures: list[tuple[dict, tuple]] = []
+        for item in profile["works"]:
+            if not _home_visible(item, sources):
+                continue
+            cover = _public_image(files[item["asset_id"]], item["alt"])
+            gallery = _capture_home_work_gallery(item, sources, cover)
+            work_gallery_signatures.append((item, gallery.signature))
+            works_list.append(
+                PublicHomeWork(
+                    label=item["label"],
+                    photo_count_text=item["photo_count_text"],
+                    target=item["url"],
+                    image=cover,
+                    photos=gallery.photos,
+                )
             )
-            for item in profile["works"]
-            if _home_visible(item, sources)
-        )
+        works = tuple(works_list)
+        for item, signature in work_gallery_signatures:
+            cover = _public_image(files[item["asset_id"]], item["alt"])
+            if _capture_home_work_gallery(item, sources, cover).signature != signature:
+                raise PublicReadError("UNAVAILABLE")
+        final_sources = _capture_home_sources(profile)
+        if first_sources != final_sources:
+            raise PublicReadError("UNAVAILABLE")
+        final_page = Page.objects.select_related("content").get(pk=current.id)
+        if (
+            not final_page.is_published
+            or final_page.content.generation != content.generation
+            or final_page.content.current_hash != content.current_hash
+            or _exact_generation() != current.public_structure_generation
+        ):
+            raise PublicReadError("UNAVAILABLE")
         return PublicHomeDocument(
             **common,
             lead=fields["lead"],
@@ -1897,7 +1977,7 @@ def project_gallery(
             if is_second_page and len(albums) <= 10:
                 raise PublicReadError("UNAVAILABLE")
 
-            facts: list[tuple[GalleryAlbum, Route, GalleryPhoto, int]] = []
+            facts: list[tuple[GalleryAlbum, Route, tuple[GalleryPhoto, ...]]] = []
             for album in selected:
                 if type(album.generation) is not int or album.generation < 1:
                     raise PublicReadError("UNAVAILABLE")
@@ -1908,27 +1988,37 @@ def project_gallery(
                     .order_by("id")
                 )
                 album_primary = _primary_route(routes)
-                photos = GalleryPhoto.objects.filter(album_id=album.id)
-                photo_count = photos.count()
-                if not 1 <= photo_count <= 64:
+                photos = tuple(
+                    GalleryPhoto.objects.filter(album_id=album.id)
+                    .order_by("position", "id")[:65]
+                )
+                if not 1 <= len(photos) <= 64:
                     raise PublicReadError("UNAVAILABLE")
-                cover = photos.order_by("position", "id").first()
-                if cover is None:
-                    raise PublicReadError("UNAVAILABLE")
-                cover.clean()
-                facts.append((album, album_primary, cover, photo_count))
+                for photo in photos:
+                    photo.clean()
+                facts.append((album, album_primary, photos))
 
-            files = project_public_gallery_files(
-                [cover.asset_id for _album, _route, cover, _count in facts]
+            projected_facts = tuple(
+                (
+                    album,
+                    album_primary,
+                    photos,
+                    project_public_gallery_files([photo.asset_id for photo in photos]),
+                )
+                for album, album_primary, photos in facts
             )
             cards = tuple(
                 PublicGalleryCard(
                     label=album.page.name,
                     target=album_primary.target,
-                    photo_count=photo_count,
-                    cover=_public_image(files[cover.asset_id], cover.alt),
+                    photo_count=len(photos),
+                    cover=_public_image(files[photos[0].asset_id], photos[0].alt),
+                    photos=tuple(
+                        _public_image(files[photo.asset_id], photo.alt)
+                        for photo in photos
+                    ),
                 )
-                for album, album_primary, cover, photo_count in facts
+                for album, album_primary, photos, files in projected_facts
             )
             if _exact_generation() != initial_generation:
                 raise PublicReadError("UNAVAILABLE")
