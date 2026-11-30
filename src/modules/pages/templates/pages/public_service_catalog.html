@@ -1,23 +1,42 @@
 {% extends "pages/public_base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}"><link rel="stylesheet" href="{% static 'pages/public_service_catalog.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}"><link rel="stylesheet" href="{% static 'pages/public_service_catalog.css' %}?v=20261129-serviceswide1">{% if not document.is_master %}<link rel="stylesheet" href="{% static 'pages/public_service_subcategories_v1.css' %}?v=20261130-snav1">{% endif %}{% if document.related_works %}<link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}?v=5"><link rel="stylesheet" href="{% static 'pages/public_service_original_v1.css' %}">{% endif %}{% endblock %}
 {% block content %}
-<section class="es-catalog-page es-service-catalog">
+<section class="es-catalog-page es-service-catalog{% if document.is_master %} es-service-catalog--wide{% else %} es-service-catalog--subcategories{% endif %}">
   <nav class="es-breadcrumbs" aria-label="Хлебные крошки">
     <a href="/">Главная</a><span aria-hidden="true">/</span>
     {% for crumb in document.breadcrumbs %}{% if not forloop.last %}<a href="{{ crumb.target }}">{{ crumb.label }}</a><span aria-hidden="true">/</span>{% else %}<span aria-current="page">{{ crumb.label }}</span>{% endif %}{% endfor %}
   </nav>
   <h1>{{ document.h1 }}</h1>
   {% if document.is_master and intro_html %}<div class="es-catalog-intro">{{ intro_html }}</div>{% endif %}
-  <div class="es-catalog{% if not document.is_master %} es-catalog-section-only{% endif %}">
+  {% if document.is_master %}
+  <div class="es-services-wide">
     {% for section in document.sections %}
-      <section class="es-catalog-section" aria-labelledby="es-catalog-{{ forloop.counter }}">
-        {% if document.is_master %}<a class="es-catalog-heading" id="es-catalog-{{ forloop.counter }}" href="{{ section.target }}"><span aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span><strong>{{ section.label }}</strong><i aria-hidden="true">↗</i></a>{% endif %}
-        <nav class="es-catalog-grid" aria-label="{{ section.label }}">
-          {% for item in section.items %}<a class="es-catalog-tile" href="{{ item.target }}"><span aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span><strong>{{ item.label }}</strong><i aria-hidden="true">↗</i></a>{% endfor %}
+      <section class="es-services-wide-section" aria-labelledby="es-service-section-{{ forloop.counter }}">
+        <a class="es-services-wide-cover{% if section.image %} es-services-wide-cover--image{% endif %}" href="{{ section.target }}">
+          {% if section.image %}<img src="{{ section.image.url }}" alt="{{ section.image.alt }}"{% if section.image.width %} width="{{ section.image.width }}" height="{{ section.image.height }}"{% endif %} loading="lazy" decoding="async">{% endif %}
+          <span class="es-services-wide-number" aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span>
+          <div class="es-services-wide-caption">
+            <h2 id="es-service-section-{{ forloop.counter }}">{{ section.label }}</h2>
+            {% if section.items %}<span class="es-services-wide-count">Услуг: {{ section.items|length }}</span>{% endif %}
+          </div>
+        </a>
+        <nav class="es-services-wide-panel" aria-label="{{ section.label }}">
+          <div class="es-services-wide-links">
+            {% for item in section.items %}<a class="es-services-wide-link" href="{{ item.target }}"><span>{{ item.label }}</span><span aria-hidden="true">↗</span></a>
+            {% empty %}<a class="es-services-wide-link" href="{{ section.target }}"><span>{{ section.label }}</span><span aria-hidden="true">↗</span></a>{% endfor %}
+          </div>
         </nav>
       </section>
     {% endfor %}
   </div>
+  {% else %}
+  {% for section in document.sections %}
+    {% include "pages/public_service_subcategories.html" with section_label=section.label section_target=section.target section_photo_label=document.h1 section_image=section.image section_links=section.items current_target=document.primary_target only %}
+  {% endfor %}
+  {% if intro_html %}<div class="es-catalog-intro">{{ intro_html }}</div>{% endif %}
+  {% endif %}
 </section>
+{% include "pages/public_service_related_works.html" %}
 {% endblock %}
+{% block extra_body %}{% if document.related_works %}<script defer src="{% static 'pages/public_gallery.js' %}?v=5"></script>{% endif %}{% endblock %}

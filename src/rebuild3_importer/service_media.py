@@ -84,6 +84,11 @@ _ROWS = (
     ("MAP-115", "07c018a9-1431-5a7e-8c84-b28aa5361d25", "media/design-concepts/services-v4/car-wash.webp", 277134, "efef7ac707f9fad0c9330814640d47b58cfb8f45ae5dc44e0bccce2af1c307af", "Автомойка"),
 )
 
+_BODY_ROWS = (
+    ("media/design-concepts/services-v4/body-repair-before-after-door-v1.webp", 159050, "9959238de3d21d0d5c096d201be8fde5dffd28b861e4e1aef46d7910dde2b05f", "Синяя боковая дверь и задняя часть кузова до и после устранения вмятин"),
+    ("media/design-concepts/services-v4/body-repair-before-after-fender-v1.webp", 159322, "fcedd836a835ec7157ca07afa41b33d7c56c0a3d7537ca418b597e6f85232293", "Серебристое переднее крыло автомобиля до и после кузовного ремонта"),
+)
+
 
 def service_media_rows() -> tuple[dict[str, Any], ...]:
     rows = tuple({
@@ -126,8 +131,54 @@ def service_media_by_page() -> dict[str, dict[str, Any]]:
     return {row["page_id"]: row for row in service_media_rows()}
 
 
+def service_body_media_rows() -> tuple[dict[str, Any], ...]:
+    rows = tuple({
+        "map_id": "MAP-019",
+        "page_id": MAP019_PAGE_ID,
+        "source_path": source_path,
+        "byte_size": byte_size,
+        "sha256": digest,
+        "alt": alt,
+        "asset_id": str(uuid.uuid5(_NAMESPACE, "asset:" + source_path)),
+        "file_id": str(uuid.uuid5(_NAMESPACE, "file:" + source_path)),
+        "slot": "body",
+        "position": position,
+    } for position, (source_path, byte_size, digest, alt) in enumerate(_BODY_ROWS))
+    if (
+        len(rows) != 2
+        or tuple(row["source_path"] for row in rows) != (
+            "media/design-concepts/services-v4/body-repair-before-after-door-v1.webp",
+            "media/design-concepts/services-v4/body-repair-before-after-fender-v1.webp",
+        )
+        or len({row["asset_id"] for row in rows}) != 2
+        or len({row["file_id"] for row in rows}) != 2
+        or sum(row["byte_size"] for row in rows) != 318_372
+        or any(
+            type(row["byte_size"]) is not int or row["byte_size"] < 1
+            or len(row["sha256"]) != 64
+            or any(character not in "0123456789abcdef" for character in row["sha256"])
+            or not row["alt"]
+            for row in rows
+        )
+    ):
+        raise ManifestError("service-body-media-authority")
+    return rows
+
+
+def service_projection_media_rows() -> tuple[dict[str, Any], ...]:
+    rows = tuple({**row, "slot": "hero", "position": 0} for row in service_media_rows()) + service_body_media_rows()
+    if (
+        len(rows) != 60
+        or any(len({row[key] for row in rows}) != 60 for key in ("source_path", "asset_id", "file_id"))
+        or len({(row["sha256"], row["byte_size"]) for row in rows}) != 60
+        or sum(row["byte_size"] for row in rows) != 10_849_850
+    ):
+        raise ManifestError("service-media-authority")
+    return rows
+
+
 def service_media_by_pair() -> dict[tuple[str, int], dict[str, Any]]:
-    return {(row["sha256"], row["byte_size"]): row for row in service_media_rows()}
+    return {(row["sha256"], row["byte_size"]): row for row in service_projection_media_rows()}
 
 
 def bind_service_media(payload: dict[str, Any], page_id: str) -> dict[str, Any]:
@@ -147,8 +198,9 @@ def bind_service_media(payload: dict[str, Any], page_id: str) -> dict[str, Any]:
             and previous_hero != INFOGRAPHIC_ASSET_ID
         ) or body != []:
             raise ManifestError("service-media-payload")
+        media["body"] = [body_row["asset_id"] for body_row in service_body_media_rows()]
         if previous_hero == INFOGRAPHIC_ASSET_ID:
-            media["body"] = [INFOGRAPHIC_ASSET_ID]
+            media["body"].append(INFOGRAPHIC_ASSET_ID)
     elif previous_hero is not None:
         raise ManifestError("service-media-payload")
     media["hero"] = row["asset_id"]

@@ -1,0 +1,8 @@
+{% if document.price_columns %}
+<section class="es-price-wrap{% if not show_heading %} es-price-wrap--before-body{% endif %}"{% if show_heading %} aria-labelledby="es-price-title"{% else %} aria-label="Стоимость работ"{% endif %}>
+  {% if show_heading %}<h2 id="es-price-title">Стоимость работ</h2>{% endif %}
+  <div class="es-price-scroll" tabindex="0" aria-label="Таблица стоимости; прокручивается по горизонтали на узком экране">
+    <table{% if service_price_three_columns %} class="es-service-price-three"{% endif %}><thead><tr><th>Наименование работ</th>{% for column in document.price_columns %}<th>{{ column }}</th>{% endfor %}</tr></thead><tbody>{% for row in document.price_rows %}<tr><th scope="row">{{ row.label }}</th>{% for value in row.values %}<td>{{ value }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+  </div>
+</section>
+{% endif %}

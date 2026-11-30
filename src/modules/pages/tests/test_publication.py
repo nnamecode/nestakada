@@ -14,7 +14,9 @@ from django.utils import timezone
 from modules.accounts.models import StaffRole, User
 from modules.audit.models import Action, AuditEvent
 from modules.media.api import verify_page_current_usages
-from modules.media.models import Asset, AssetPurpose, AssetState, AssetUsage, UsageScope
+from modules.media.models import (
+    Asset, AssetFile, AssetPurpose, AssetState, AssetUsage, FileKind, MediaType, UsageScope,
+)
 
 from ..commands import PageCommandError, set_page_publication
 from ..content import canonical_payload_hash
@@ -44,8 +46,8 @@ def _payload(asset_id: uuid.UUID | None = None) -> dict:
             "intro": "<p>Intro</p>",
             "body": "<p>Body</p>",
             "media": {
-                "hero": None,
-                "body": [] if asset_id is None else [str(asset_id)],
+                "hero": None if asset_id is None else str(asset_id),
+                "body": [],
                 "works": [],
             },
         },
@@ -53,7 +55,11 @@ def _payload(asset_id: uuid.UUID | None = None) -> dict:
 
 
 class PublicationFixture:
-    def make_fixture(self, *, published: bool = False, asset: Asset | None = None):
+    public_ready = False
+
+    def make_fixture(self, *, published: bool = False, asset: Asset | None = None, public_ready: bool | None = None):
+        if public_ready is None:
+            public_ready = self.public_ready
         owner = User.objects.create_user(
             username="nesadmin", password=PASSWORD, role=StaffRole.OWNER
         )
@@ -72,10 +78,34 @@ class PublicationFixture:
             map_url="https://example.test/map",
             logo_asset=logo,
         )
+        catalog = None
+        if public_ready:
+            catalog = Page.objects.create(
+                name="Articles", kind=PageKind.ARTICLES_CATALOG, position=0,
+                is_published=True,
+            )
+            Route.objects.create(
+                page=catalog, target="/articles/", mode=RouteMode.PRIMARY,
+                outcome=PageKind.ARTICLES_CATALOG,
+            )
+            catalog_payload = {
+                "schema": "estakada.page-content", "schema_version": 1,
+                "kind": PageKind.ARTICLES_CATALOG,
+                "fields": {
+                    "seo": {"title": "Articles", "description": "", "allow_index": True},
+                    "heading": {"h1": "Articles"}, "intro": "",
+                },
+            }
+            PageContent.objects.create(
+                page=catalog, current_payload=catalog_payload,
+                current_hash=canonical_payload_hash(catalog_payload), current_author=owner,
+                current_created_at=timezone.now(),
+            )
         page = Page.objects.create(
             name="Article",
             kind=PageKind.ARTICLE,
             position=1,
+            parent=catalog,
             is_published=published,
         )
         Route.objects.create(
@@ -93,17 +123,24 @@ class PublicationFixture:
             current_created_at=timezone.now(),
         )
         if asset is not None:
+            AssetFile.objects.create(
+                asset=asset, kind=FileKind.MAIN,
+                storage_key=f"img/{asset.id}/main.webp", sha256="a" * 64,
+                byte_size=1024, mime_type=MediaType.WEBP, width=800, height=600,
+            )
             AssetUsage.objects.create(
                 asset=asset,
                 scope=UsageScope.PAGE_CURRENT,
                 target_uuid=page.id,
-                slot="body",
+                slot="hero",
                 position=0,
             )
         return owner, settings, page
 
 
 class PublicationCommandTests(PublicationFixture, TestCase):
+    public_ready = True
+
     def test_publish_changes_only_flag_generation_and_one_safe_audit(self) -> None:
         asset = Asset.objects.create(
             purpose=AssetPurpose.CONTENT, state=AssetState.READY, source_sha256="2" * 64
@@ -113,8 +150,19 @@ class PublicationCommandTests(PublicationFixture, TestCase):
             username="editor", password=PASSWORD, role=StaffRole.EMPLOYEE
         )
         grant = PageGrant.objects.create(staff=employee, page=page, groups=["text"])
-        child = Page.objects.create(
-            name="Child", kind=PageKind.ARTICLE, parent=page, position=0, is_published=True
+        sibling = Page.objects.create(
+            name="Sibling", kind=PageKind.ARTICLE, parent=page.parent, position=0,
+            is_published=True,
+        )
+        Route.objects.create(
+            page=sibling, target="/sibling/", mode=RouteMode.PRIMARY,
+            outcome=PageKind.ARTICLE,
+        )
+        sibling_payload = _payload()
+        PageContent.objects.create(
+            page=sibling, current_payload=sibling_payload,
+            current_hash=canonical_payload_hash(sibling_payload), current_author=owner,
+            current_created_at=timezone.now(),
         )
         content_before = PageContent.objects.values().get(page=page)
         routes_before = list(Route.objects.filter(page=page).values())
@@ -139,8 +187,8 @@ class PublicationCommandTests(PublicationFixture, TestCase):
         self.assertEqual(
             list(AssetUsage.objects.filter(target_uuid=page.id).values()), usages_before
         )
-        child.refresh_from_db()
-        self.assertTrue(child.is_published)
+        sibling.refresh_from_db()
+        self.assertTrue(sibling.is_published)
 
     def test_hide_bypasses_route_content_and_media_integrity(self) -> None:
         owner, settings, page = self.make_fixture(published=True)
@@ -232,12 +280,12 @@ class PublicationCommandTests(PublicationFixture, TestCase):
         publish_error("MEDIA_USAGE_MISMATCH")
         AssetUsage.objects.filter(target_uuid=page.id).update(position=0, slot="wrong")
         publish_error("MEDIA_USAGE_MISMATCH")
-        AssetUsage.objects.filter(target_uuid=page.id).update(slot="body")
+        AssetUsage.objects.filter(target_uuid=page.id).update(slot="hero")
         AssetUsage.objects.filter(target_uuid=page.id).delete()
         publish_error("MEDIA_USAGE_MISMATCH")
         AssetUsage.objects.create(
             asset=asset, scope=UsageScope.PAGE_CURRENT, target_uuid=page.id,
-            slot="body", position=0,
+            slot="hero", position=0,
         )
         extra = Asset.objects.create(
             purpose=AssetPurpose.CONTENT, state=AssetState.READY, source_sha256="3" * 64
@@ -348,6 +396,7 @@ class PublicationCommandTests(PublicationFixture, TestCase):
 
 class PublicationConcurrencyTests(PublicationFixture, TransactionTestCase):
     reset_sequences = True
+    public_ready = True
 
     def test_two_publish_commands_on_one_structure_basis_have_one_winner(self) -> None:
         if connection.vendor != "postgresql":

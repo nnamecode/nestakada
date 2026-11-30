@@ -14,6 +14,7 @@ from modules.service_requests.api import form_projection
 from modules.media.api import MediaUsageError, project_public_site_logo
 
 from .models import PageKind, SiteSettings
+from .service_layout import EARLY_PRICE_TARGETS, PRICE_THREE_COLUMN_TARGETS, render_service_body
 from .public import (
     PublicBlank,
     PublicActionsDocument,
@@ -33,16 +34,8 @@ from .public import (
     PublicReviewsDocument,
     PublicServiceCatalogDocument,
     PublicServiceContentDocument,
-    project_home,
-    project_actions,
-    project_articles,
-    project_contacts,
-    project_gallery,
-    project_legacy_plain,
+    project_public_document,
     project_public_navigation,
-    project_reviews,
-    project_service_catalog,
-    project_service_content,
     resolve_public_target,
 )
 
@@ -77,6 +70,7 @@ _NAVIGATION_IDENTITIES = (
     ("Контакты", "/contacts"),
 )
 _HEADER_MENU = (
+    ("Главная", "/"),
     ("Услуги и цены", "/services/"),
     ("Акции", "/actions"),
     ("Наши работы", "/gallery-of-works/"),
@@ -109,6 +103,8 @@ class _SiteSnapshot:
 class PublicMenuItem:
     label: str
     target: str
+    is_current: bool = False
+    aria_current: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,11 +225,35 @@ def _capture_site_snapshot() -> _SiteSnapshot:
         raise PublicHttpError from None
 
 
-def _validate_menu(navigation) -> tuple[PublicMenuItem, ...]:
-    roots = {(item.name, item.primary_target) for item in navigation}
-    if len(roots) != len(navigation) or any(identity not in roots for identity in _NAVIGATION_IDENTITIES):
+def _validate_menu(navigation, *, current_page_id: uuid.UUID | None = None) -> tuple[PublicMenuItem, ...]:
+    roots = {item.primary_target: item for item in navigation}
+    if len(roots) != len(navigation):
         raise PublicHttpError
-    return tuple(PublicMenuItem(*item) for item in _HEADER_MENU)
+    original_names = {target: name for name, target in _NAVIGATION_IDENTITIES}
+    original_names["/"] = "Главная"
+    original_names["/services/"] = "Услуги и цены"
+
+    def contains_page(item) -> bool:
+        return item.page_id == current_page_id or any(contains_page(child) for child in item.children)
+
+    menu = []
+    for label, target in _HEADER_MENU:
+        if target not in roots:
+            continue
+        root = roots[target]
+        is_exact = root.page_id == current_page_id
+        # HOME marks only its own page. Section activity follows the published
+        # tree, including descendants whose exact URL has an unrelated prefix.
+        is_current = is_exact or (target != "/" and contains_page(root))
+        menu.append(PublicMenuItem(
+            label if root.name == original_names[target] else root.name,
+            target,
+            is_current=is_current,
+            aria_current="page" if is_exact else "location" if is_current else "",
+        ))
+    if sum(item.is_current for item in menu) > 1:
+        raise PublicHttpError
+    return tuple(menu)
 
 
 def _same_capture(first: _SiteSnapshot, final: _SiteSnapshot) -> bool:
@@ -278,36 +298,7 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
         return _constant("UNAVAILABLE", 503)
     try:
         first = _capture_site_snapshot()
-        if resolved.kind == PageKind.HOME:
-            document = project_home(resolved)
-        elif resolved.kind == PageKind.ACTIONS:
-            document = project_actions(resolved)
-        elif resolved.kind == PageKind.REVIEWS:
-            document = project_reviews(resolved)
-        elif resolved.kind == PageKind.CONTACTS:
-            document = project_contacts(resolved)
-        elif resolved.kind in {
-            PageKind.SERVICES_MASTER_CATALOG,
-            PageKind.SERVICE_CATALOG,
-        }:
-            document = project_service_catalog(resolved)
-        elif resolved.kind in {
-            PageKind.SERVICE_SECTION_OVERVIEW,
-            PageKind.SERVICE_DETAIL,
-        }:
-            document = project_service_content(resolved)
-        elif resolved.kind in {
-            PageKind.GALLERY_CATALOG,
-            PageKind.GALLERY_ALBUM,
-        }:
-            document = project_gallery(resolved)
-        elif resolved.kind in {
-            PageKind.ARTICLES_CATALOG,
-            PageKind.ARTICLE,
-        }:
-            document = project_articles(resolved)
-        else:
-            document = project_legacy_plain(resolved)
+        document = project_public_document(resolved)
         if isinstance(document, PublicBlank):
             return _blank()
         if not isinstance(
@@ -334,7 +325,7 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
             settings_id=first.settings_id,
             logo_asset_id=first.logo_asset_id,
         )
-        menu = _validate_menu(project_public_navigation())
+        menu = _validate_menu(project_public_navigation(), current_page_id=resolved.page_id)
         final = _capture_site_snapshot()
         if not _same_capture(first, final):
             raise PublicHttpError
@@ -356,6 +347,8 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
         is_legacy_home = isinstance(document, PublicHomeLegacyDocument)
         is_service_catalog = isinstance(document, PublicServiceCatalogDocument)
         is_service_content = isinstance(document, PublicServiceContentDocument)
+        before_after = document.before_after if is_service_content else ()
+        before_after_urls = {item.image.url for item in before_after}
         is_gallery = isinstance(
             document,
             (PublicGalleryCatalogDocument, PublicGalleryAlbumDocument),
@@ -397,7 +390,7 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
             "body_html": (
                 mark_safe(document.body)
                 if isinstance(document, PublicLegacyTextDocument)
-                else mark_safe(document.body)
+                else mark_safe(render_service_body(document.primary_target, document.body))
                 if is_service_content
                 else mark_safe(document.body)
                 if isinstance(document, PublicArticleDocument)
@@ -409,6 +402,20 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
             ),
             "lead_html": mark_safe(document.lead) if is_home or is_legacy_home else "",
             "about_html": mark_safe(document.about) if is_home or is_legacy_home else "",
+            "contact_html": mark_safe(document.contact_text) if is_home or is_legacy_home else "",
+            "is_legacy_home": is_legacy_home,
+            "service_before_after": before_after,
+            "service_body_images": (
+                tuple(image for image in document.body_images if image.url not in before_after_urls)
+                if is_service_content else ()
+            ),
+            "service_price_before_body": is_service_content and document.primary_target in EARLY_PRICE_TARGETS,
+            "service_price_three_columns": (
+                is_service_content and document.primary_target in PRICE_THREE_COLUMN_TARGETS
+            ),
+            "service_body_repair": (
+                is_service_content and document.primary_target == "/services/kuzovnoj-remont/"
+            ),
             "is_gallery_catalog": isinstance(document, PublicGalleryCatalogDocument),
             "is_gallery_album": isinstance(document, PublicGalleryAlbumDocument),
             "is_articles_catalog": isinstance(document, PublicArticlesCatalogDocument),

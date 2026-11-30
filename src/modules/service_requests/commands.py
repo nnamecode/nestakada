@@ -129,6 +129,8 @@ def accept_submission_guarded(
                     snapshot, receipt, projection, live_ids
                 ) != LedgerState.PROJECTED:
                     raise IntakePersistenceError("REQUESTS_UNAVAILABLE")
+                if submission.submission_id in tombstoned_ids:
+                    return IntakeResult.CONFLICT
                 result = accept_submission(submission, after_commit=after_commit)
     except IntakePersistenceError:
         raise

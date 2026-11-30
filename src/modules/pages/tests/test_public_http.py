@@ -637,7 +637,7 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertContains(section_response, "Главная")
         self.assertContains(section_response, "Услуги и цены")
         self.assertContains(section_response, "Ремонт подвески")
-        self.assertNotContains(section_response, "Услуги раздела")
+        self.assertContains(section_response, "Услуги раздела")
         self.assertNotIn("sessionid", section_response.cookies)
 
     def test_service_overview_and_detail_render_hero_body_price_and_breadcrumbs(self) -> None:
@@ -738,15 +738,16 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertContains(overview_response, "Вступление раздела")
         self.assertContains(
             overview_response,
-            'class="es-subservice-card" href="/services/kuzovnoj-remont/remont-kuzova"',
+            'class="es-service-subcategories-link" href="/services/kuzovnoj-remont/remont-kuzova"',
             html=False,
         )
-        self.assertContains(overview_response, ">01<", html=False)
+        self.assertNotContains(overview_response, 'class="es-subservice-card"', html=False)
+        self.assertNotContains(overview_response, ">01<", html=False)
         self.assertContains(overview_response, "Описание раздела")
         self.assertContains(overview_response, "Кузовной ремонт</h2>", html=False)
         self.assertContains(overview_response, "<li>Ремонт кузова</li>", html=False)
         self.assertContains(overview_response, 'class="es-content-body"', html=False)
-        self.assertContains(overview_response, '/static/pages/public_service_children_v1.css', html=False)
+        self.assertContains(overview_response, '/static/pages/public_service_subcategories_v1.css', html=False)
         self.assertContains(
             overview_response,
             '/static/pages/public_service_content_rhythm_v3.css',
@@ -767,9 +768,10 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         )
         overview_html = overview_response.content.decode("utf-8")
         self.assertLess(
-            overview_html.index('class="es-subservice-grid"'),
-            overview_html.index('class="es-content-hero"'),
+            overview_html.index('class="es-service-subcategories"'),
+            overview_html.index('class="es-content-intro"'),
         )
+        self.assertNotContains(overview_response, 'class="es-content-hero"', html=False)
         self.assertContains(detail_response, "Услуги и цены")
         self.assertContains(detail_response, "Кузовной ремонт")
         self.assertContains(detail_response, "Ремонт кузова")
@@ -931,7 +933,10 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
 
         last_article = articles[-1][0]
         Page.objects.filter(pk=last_article.pk).update(is_published=False)
-        self.assertEqual(self.get("/articles/").status_code, 503)
+        reduced_catalog = self.get("/articles/")
+        self.assertEqual(reduced_catalog.status_code, 200)
+        self.assertEqual(reduced_catalog.content.decode().count('class="es-article-card"'), 17)
+        self.assertNotContains(reduced_catalog, f'href="{articles[-1][1]}"')
         Page.objects.filter(pk=last_article.pk).update(is_published=True)
 
         from modules.pages import public
@@ -1137,7 +1142,7 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         from modules.pages import public_http
 
         with (
-            patch.object(public_http, "project_legacy_plain", return_value=public_http.PublicBlank()),
+            patch.object(public_http, "project_public_document", return_value=public_http.PublicBlank()),
             patch.object(public_http, "project_public_site_logo") as logo,
             patch.object(public_http, "project_public_navigation") as navigation,
             patch.object(public_http, "render_to_string") as render,
@@ -1181,6 +1186,9 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertNotIn(b"H1", response.content)
 
     def test_logo_menu_and_settings_context_are_exact_and_private_free(self) -> None:
+        services = self.make_page(PageKind.SERVICES_MASTER_CATALOG, target="/services/")
+        services.name = "Услуги и цены"
+        services.save(update_fields=("name",))
         page = self.make_page()
         response = self.get(Route.objects.get(page=page).target)
         self.assertContains(response, f'/media/img/{self.logo.id}/main.jpeg')
@@ -1214,12 +1222,40 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
             outcome=PageKind.ARTICLE,
         )
         Page.objects.filter(pk=actions.pk).update(parent=visible_parent, position=0)
-        self.assertEqual(self.get(Route.objects.get(page=page).target).status_code, 503)
+        self.assertEqual(self.get(Route.objects.get(page=page).target).status_code, 200)
         hidden_parent = Page.objects.create(
             name="Hidden parent", kind=PageKind.ARTICLE, position=100, is_published=False
         )
         Page.objects.filter(pk=actions.pk).update(parent=hidden_parent, position=0)
         self.assertEqual(self.get(Route.objects.get(page=page).target).status_code, 200)
+
+    def test_menu_rename_hide_delete_do_not_disable_other_pages(self) -> None:
+        from ..commands import rename_page, set_page_publication
+
+        page = self.make_page()
+        target = Route.objects.get(page=page).target
+        reviews = Page.objects.get(kind=PageKind.REVIEWS)
+        for name in ("Отзывы клиентов", "<Отзывы>"):
+            self.settings.refresh_from_db()
+            rename_page(
+                actor_id=self.owner.id, session_generation=self.owner.generation,
+                page_id=reviews.id, base_structure_generation=self.settings.structure_generation,
+                name=name,
+            )
+            response = self.get(target)
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, name if name == "Отзывы клиентов" else "&lt;Отзывы&gt;")
+        self.settings.refresh_from_db()
+        set_page_publication(
+            actor_id=self.owner.id, session_generation=self.owner.generation,
+            page_id=reviews.id, base_structure_generation=self.settings.structure_generation,
+            desired_published=False,
+        )
+        response = self.get(target)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'href="/reviews"')
+        reviews.delete()
+        self.assertEqual(self.get(target).status_code, 200)
 
     def test_partner_escaping_and_canonical_rich_text_boundary(self) -> None:
         partner = self.make_page(PageKind.LEGACY_PARTNER_LINKS)

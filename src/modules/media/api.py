@@ -395,8 +395,10 @@ def replace_page_usages(
     page_id: uuid.UUID,
     current: Mapping[str, Sequence[str]],
     previous: Mapping[str, Sequence[str]],
+    expected_current: Mapping[str, Sequence[str]] | None = None,
+    expected_previous: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
-    """Replace both page-version usage projections inside a pages-owned transaction."""
+    """Replace usages; optional verified prior maps permit existing original references."""
 
     if not connections["default"].in_atomic_block:
         raise RuntimeError("Page usages must be replaced inside an atomic transaction.")
@@ -404,7 +406,27 @@ def replace_page_usages(
         *_rows(page_id=page_id, scope=UsageScope.PAGE_CURRENT, media=current),
         *_rows(page_id=page_id, scope=UsageScope.PAGE_PREVIOUS, media=previous),
     ]
-    asset_ids = sorted({row.asset_id for row in rows}, key=str)
+    preserving = expected_current is not None or expected_previous is not None
+    expected_rows = []
+    discovered = []
+    if preserving:
+        if expected_current is None or expected_previous is None:
+            raise MediaUsageError("MEDIA_SHAPE")
+        expected_rows = [
+            *_rows(page_id=page_id, scope=UsageScope.PAGE_CURRENT, media=expected_current),
+            *_rows(page_id=page_id, scope=UsageScope.PAGE_PREVIOUS, media=expected_previous),
+        ]
+        discovered = list(AssetUsage.objects.filter(
+            target_uuid=page_id,
+            scope__in=(UsageScope.PAGE_CURRENT, UsageScope.PAGE_PREVIOUS),
+        ).order_by("id").values_list("id", "scope", "slot", "position", "asset_id")[:129])
+        if len(rows) > 128 or len(expected_rows) > 128 or len(discovered) > 128:
+            raise MediaUsageError("MEDIA_SHAPE")
+    asset_ids = sorted({
+        *(row.asset_id for row in rows),
+        *(row.asset_id for row in expected_rows),
+        *(row[4] for row in discovered),
+    }, key=str)
     assets = list(
         Asset.objects
         .select_for_update()
@@ -414,13 +436,16 @@ def replace_page_usages(
     if (
         len(assets) != len(asset_ids)
         or any(
-            asset.state != AssetState.READY or asset.purpose != AssetPurpose.CONTENT
+            asset.state != AssetState.READY or asset.purpose not in (
+                (AssetPurpose.CONTENT, AssetPurpose.GALLERY_ORIGINAL)
+                if preserving else (AssetPurpose.CONTENT,)
+            )
             for asset in assets
         )
     ):
         raise MediaUsageError("MEDIA_NOT_READY")
 
-    existing = list(
+    existing_query = (
         AssetUsage.objects
         .select_for_update()
         .filter(
@@ -428,10 +453,27 @@ def replace_page_usages(
             scope__in=(UsageScope.PAGE_CURRENT, UsageScope.PAGE_PREVIOUS),
         )
         .order_by("id")
-        .values_list("id", flat=True)
+        .values_list("id", "scope", "slot", "position", "asset_id")
     )
+    existing = list(existing_query[:129] if preserving else existing_query)
+    if preserving:
+        expected = sorted((row.scope, row.slot, row.position, row.asset_id) for row in expected_rows)
+        actual = sorted((scope, slot, position, asset_id) for _id, scope, slot, position, asset_id in existing)
+        if existing != discovered or actual != expected:
+            raise MediaUsageError("MEDIA_USAGE_MISMATCH")
+        original_ids = {asset.id for asset in assets if asset.purpose == AssetPurpose.GALLERY_ORIGINAL}
+        prior_originals = {
+            (row.slot, row.position, row.asset_id)
+            for row in expected_rows if row.asset_id in original_ids
+        }
+        requested_originals = {
+            (row.slot, row.position, row.asset_id)
+            for row in rows if row.asset_id in original_ids
+        }
+        if not requested_originals.issubset(prior_originals):
+            raise MediaUsageError("MEDIA_USAGE_MISMATCH")
     if existing:
-        AssetUsage.objects.filter(pk__in=existing).delete()
+        AssetUsage.objects.filter(pk__in=[row[0] for row in existing]).delete()
     if rows:
         AssetUsage.objects.bulk_create(rows)
 
@@ -454,14 +496,19 @@ def verify_page_current_usages(
         (row.slot, row.position, row.asset_id)
         for row in expected_rows
     )
-    actual_asset_ids = list(
+    if len(expected_rows) > 64:
+        raise MediaUsageError("MEDIA_USAGE_CAP")
+    discovered = list(
         AssetUsage.objects.filter(
             target_uuid=page_id,
             scope=UsageScope.PAGE_CURRENT,
-        ).values_list("asset_id", flat=True)
+        ).order_by("slot", "position", "asset_id", "id")
+        .values_list("id", "slot", "position", "asset_id")[:65]
     )
+    if len(discovered) > 64:
+        raise MediaUsageError("MEDIA_USAGE_CAP")
     asset_ids = sorted(
-        {*(row.asset_id for row in expected_rows), *actual_asset_ids},
+        {*(row.asset_id for row in expected_rows), *(row[3] for row in discovered)},
         key=str,
     )
     assets = list(
@@ -470,7 +517,9 @@ def verify_page_current_usages(
     if (
         len(assets) != len(asset_ids)
         or any(
-            asset.state != AssetState.READY or asset.purpose != AssetPurpose.CONTENT
+            asset.state != AssetState.READY or asset.purpose not in (
+                AssetPurpose.CONTENT, AssetPurpose.GALLERY_ORIGINAL,
+            )
             for asset in assets
         )
     ):
@@ -478,10 +527,13 @@ def verify_page_current_usages(
     actual_rows = list(
         AssetUsage.objects.select_for_update()
         .filter(target_uuid=page_id, scope=UsageScope.PAGE_CURRENT)
-        .order_by("slot", "position", "asset_id", "id")
+        .order_by("slot", "position", "asset_id", "id")[:65]
     )
+    if len(actual_rows) > 64:
+        raise MediaUsageError("MEDIA_USAGE_CAP")
     actual = [(row.slot, row.position, row.asset_id) for row in actual_rows]
-    if actual != expected:
+    recaptured = [(row.id, row.slot, row.position, row.asset_id) for row in actual_rows]
+    if actual != expected or recaptured != discovered:
         raise MediaUsageError("MEDIA_USAGE_MISMATCH")
 
 
@@ -515,7 +567,9 @@ def lock_page_usage_snapshot(
     assets = list(Asset.objects.select_for_update().filter(pk__in=asset_ids).order_by("id"))
     if (
         len(assets) != len(asset_ids)
-        or any(asset.state != AssetState.READY or asset.purpose != AssetPurpose.CONTENT for asset in assets)
+        or any(asset.state != AssetState.READY or asset.purpose not in (
+            AssetPurpose.CONTENT, AssetPurpose.GALLERY_ORIGINAL,
+        ) for asset in assets)
     ):
         raise MediaUsageError("MEDIA_NOT_READY")
     actual_rows = list(

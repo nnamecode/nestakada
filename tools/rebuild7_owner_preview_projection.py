@@ -11,17 +11,23 @@ from pathlib import Path, PurePosixPath
 
 
 PROJECT = Path("/source-authority")
+LOGO_PROJECT = Path("/app")
 RESTORED_MEDIA = Path("/restore-media")
 BASELINE = Path("/projection-authority/baseline.json")
 BASE_INVENTORY = Path("/base-authority/media-inventory.json")
 USAGE_NAMESPACE = uuid.UUID("df7dbf40-c9f7-5e92-bb52-03bdb835bf93")
 EXPECTED_BASE_FILES = 265
 EXPECTED_BASE_BYTES = 48_667_032
-EXPECTED_ADDED_BYTES = 10_531_478
+EXPECTED_ADDED_FILES = 61
+EXPECTED_ADDED_BYTES = 10_862_163
+SERVICE_ADDED_FILES = 60
+LOGO_ASSET_ID = "c0528367-ced4-51af-8fa2-7c6681091ee0"
+LOGO_FILE_ID = "fbe3e3a4-c89e-5ead-8a9b-ea46805148bc"
 FAILURE_STAGES = frozenset({
     "UNAVAILABLE",
     "SERVICE_AUTHORITY",
     "DB_CONTENT_LOAD",
+    "DB_SITE_LOGO",
     "DB_IDENTITY_PRESTATE",
     "DB_CONTENT_PRESTATE",
     "DB_PAYLOAD_BIND",
@@ -71,14 +77,142 @@ def normalized_failure(exc: BaseException) -> str:
 
 def storage_key(row: dict[str, object]) -> str:
     asset_id = uuid.UUID(str(row["asset_id"]))
+    if row == logo_row():
+        return f"img/{asset_id}/main.svg"
     source = PurePosixPath(str(row["source_path"]))
     if source.is_absolute() or ".." in source.parts or source.suffix != ".webp":
         fail()
     return f"img/{asset_id}/main.webp"
 
 
+def logo_row() -> dict[str, object]:
+    """One approved source asset; never an arbitrary upload or static URL bypass."""
+    return {
+        "asset_id": LOGO_ASSET_ID,
+        "file_id": LOGO_FILE_ID,
+        "source_path": "modules/pages/static/pages/estakada-logo-clean.svg",
+        "byte_size": 12313,
+        "sha256": "c486d09a70cb484dd42aabf9675c3d3bd160a57cd5ac41766c9e04aec580a153",
+    }
+
+
+def normalized(value: object) -> object:
+    if isinstance(value, dict):
+        return {str(key): normalized(item) for key, item in sorted(value.items())}
+    if isinstance(value, (list, tuple)):
+        return [normalized(item) for item in value]
+    if value is None or type(value) in {str, int, bool}:
+        return value
+    return str(value)
+
+
+def settings_unchanged_digest(settings: object) -> str:
+    values = {
+        field.attname: getattr(settings, field.attname)
+        for field in settings._meta.concrete_fields
+        if field.attname not in {"logo_asset_id", "settings_generation"}
+    }
+    return hashlib.sha256(canonical(normalized(values))).hexdigest()
+
+
+def validate_logo_baseline(value: object) -> None:
+    if type(value) is not dict or set(value) != {
+        "settings_id", "old_logo_id", "old_generation", "settings_unchanged_sha256",
+        "old_logo_metadata_sha256", "new_asset_id", "new_file_id", "new_sha256", "new_bytes",
+    }:
+        fail()
+    row = logo_row()
+    if (
+        value["new_asset_id"] != row["asset_id"]
+        or value["new_file_id"] != row["file_id"]
+        or value["new_sha256"] != row["sha256"]
+        or type(value["new_bytes"]) is not int or value["new_bytes"] != row["byte_size"]
+        or type(value["old_generation"]) is not int
+        or not 1 <= value["old_generation"] < 9223372036854775807
+    ):
+        fail()
+    for key in ("settings_id", "old_logo_id"):
+        try:
+            valid_uuid = type(value[key]) is str and str(uuid.UUID(value[key])) == value[key]
+        except (ValueError, AttributeError):
+            valid_uuid = False
+        if not valid_uuid:
+            fail()
+    if value["old_logo_id"] == row["asset_id"]:
+        fail()
+    for key in ("settings_unchanged_sha256", "old_logo_metadata_sha256"):
+        if type(value[key]) is not str or len(value[key]) != 64 or any(char not in "0123456789abcdef" for char in value[key]):
+            fail()
+
+
+def old_logo_metadata_digest(settings_id: uuid.UUID, asset_id: uuid.UUID) -> str:
+    from modules.media.models import Asset, AssetFile, AssetUsage, UsageScope
+
+    value = {
+        "assets": list(Asset.objects.filter(pk=asset_id).order_by("id").values()),
+        "files": list(AssetFile.objects.filter(asset_id=asset_id).order_by("id").values()),
+        "foreign_usages": list(AssetUsage.objects.filter(asset_id=asset_id)
+                               .exclude(scope=UsageScope.SITE_SETTINGS, target_uuid=settings_id)
+                               .order_by("id").values()),
+    }
+    return hashlib.sha256(canonical(normalized(value))).hexdigest()
+
+
+def site_logo_projection(settings: object, baseline: dict[str, object], *, apply: bool) -> None:
+    from modules.media.api import project_public_site_logo, replace_site_logo_usage
+    from modules.media.models import Asset, AssetFile, AssetPurpose, AssetState, FileKind, MediaType
+
+    set_stage("DB_SITE_LOGO")
+    validate_logo_baseline(baseline)
+    row = logo_row()
+    if apply:
+        if (
+            str(settings.id) != baseline["settings_id"]
+            or str(settings.logo_asset_id) != baseline["old_logo_id"]
+            or settings.settings_generation != baseline["old_generation"]
+            or settings_unchanged_digest(settings) != baseline["settings_unchanged_sha256"]
+        ):
+            fail()
+        Asset.objects.create(id=uuid.UUID(LOGO_ASSET_ID), purpose=AssetPurpose.SITE_ASSET,
+                             state=AssetState.READY, source_sha256=row["sha256"])
+        AssetFile.objects.create(id=uuid.UUID(LOGO_FILE_ID), asset_id=uuid.UUID(LOGO_ASSET_ID),
+                                 kind=FileKind.MAIN, storage_key=storage_key(row), sha256=row["sha256"],
+                                 byte_size=row["byte_size"], mime_type=MediaType.SVG, width=None, height=None)
+        replace_site_logo_usage(settings_id=settings.id, current_asset_id=settings.logo_asset_id,
+                                new_asset_id=uuid.UUID(LOGO_ASSET_ID))
+        settings.logo_asset_id = uuid.UUID(LOGO_ASSET_ID)
+        settings.settings_generation += 1
+        settings.save(update_fields=("logo_asset", "settings_generation"))
+    settings.refresh_from_db()
+    if (
+        str(settings.id) != baseline["settings_id"]
+        or str(settings.logo_asset_id) != LOGO_ASSET_ID
+        or settings.settings_generation != baseline["old_generation"] + 1
+        or settings_unchanged_digest(settings) != baseline["settings_unchanged_sha256"]
+        or old_logo_metadata_digest(settings.id, uuid.UUID(baseline["old_logo_id"])) != baseline["old_logo_metadata_sha256"]
+    ):
+        fail()
+    logo = project_public_site_logo(settings_id=settings.id, logo_asset_id=settings.logo_asset_id)
+    asset = Asset.objects.get(pk=LOGO_ASSET_ID)
+    files = list(AssetFile.objects.filter(asset_id=LOGO_ASSET_ID).order_by("id"))
+    if (
+        asset.source_sha256 != row["sha256"] or len(files) != 1 or str(files[0].id) != LOGO_FILE_ID
+        or (logo.storage_key, logo.sha256, logo.byte_size, logo.mime_type, logo.width, logo.height)
+        != (storage_key(row), row["sha256"], row["byte_size"], MediaType.SVG, None, None)
+    ):
+        fail()
+
+
 def usage_id(row: dict[str, object]) -> uuid.UUID:
-    return uuid.uuid5(USAGE_NAMESPACE, f"hero:{row['page_id']}:{row['asset_id']}")
+    slot, position = row["slot"], row["position"]
+    if (
+        slot not in {"hero", "body"}
+        or type(position) is not int
+        or (slot == "hero" and position != 0)
+        or (slot == "body" and position not in {0, 1})
+    ):
+        fail()
+    return uuid.uuid5(USAGE_NAMESPACE, f"{slot}:{row['page_id']}:{row['asset_id']}")
 
 
 def canonical(value: object) -> bytes:
@@ -139,14 +273,15 @@ def read_baseline() -> dict[str, object]:
     if canonical(value) + b"\n" != raw:
         fail()
     if type(value) is not dict or set(value) != {
-        "schema", "pages", "map019_infographic_preserved"
+        "schema", "pages", "map019_infographic_preserved", "site_logo"
     }:
         fail()
     if (
-        value["schema"] != "estakada.r7-owner-projection-baseline-v2"
+        value["schema"] != "estakada.r7-owner-projection-baseline-v4"
         or type(value["map019_infographic_preserved"]) is not bool
     ):
         fail()
+    validate_logo_baseline(value["site_logo"])
     pages = value["pages"]
     if type(pages) is not dict or len(pages) != 58:
         fail()
@@ -207,9 +342,10 @@ def open_relative_file(root_fd: int, value: str, flags: int = os.O_RDONLY) -> in
 
 def checked_source(row: dict[str, object]) -> int:
     relative = PurePosixPath(str(row["source_path"]))
-    if relative.suffix != ".webp":
+    is_logo = row == logo_row()
+    if relative.suffix != ".webp" and not is_logo:
         fail()
-    root_fd = open_root(PROJECT)
+    root_fd = open_root(LOGO_PROJECT if is_logo else PROJECT)
     try:
         return open_relative_file(root_fd, str(row["source_path"]))
     finally:
@@ -266,7 +402,7 @@ def copy_files(rows: tuple[dict[str, object], ...]) -> None:
                     dir_fd=img_fd,
                 )
                 destination_fd = os.open(
-                    "main.webp",
+                    PurePosixPath(storage_key(row)).name,
                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                     0o644,
                     dir_fd=asset_fd,
@@ -378,7 +514,7 @@ def verify_files(rows: tuple[dict[str, object], ...]) -> tuple[int, int, str]:
         if key in expected:
             fail()
         expected[key] = (row["byte_size"], row["sha256"])
-    if len(expected) != EXPECTED_BASE_FILES + 58:
+    if len(expected) != EXPECTED_BASE_FILES + EXPECTED_ADDED_FILES:
         fail()
     restore_fd = open_root(RESTORED_MEDIA)
     try:
@@ -411,14 +547,16 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
         UsageScope,
     )
     from modules.pages.content import canonical_payload_hash, validate_payload
-    from modules.pages.models import PageContent
+    from modules.pages.models import PageContent, SiteSettings
+    from modules.media.api import project_public_site_logo
     from rebuild3_importer.service_media import (
         INFOGRAPHIC_ASSET_ID,
         MAP019_PAGE_ID,
         bind_service_media,
+        service_body_media_rows,
     )
 
-    page_ids = [uuid.UUID(str(row["page_id"])) for row in rows]
+    page_ids = list(dict.fromkeys(uuid.UUID(str(row["page_id"])) for row in rows))
     asset_ids = [uuid.UUID(str(row["asset_id"])) for row in rows]
     file_ids = [uuid.UUID(str(row["file_id"])) for row in rows]
     projected_usage_ids = [usage_id(row) for row in rows]
@@ -460,6 +598,31 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
 
     set_stage("DB_CONTENT_LOAD")
     with transaction.atomic():
+        set_stage("DB_SITE_LOGO")
+        settings_query = SiteSettings.objects.order_by("id")
+        if apply:
+            settings_query = settings_query.select_for_update()
+        settings_rows = list(settings_query[:2])
+        if len(settings_rows) != 1 or settings_rows[0].singleton_key is not True:
+            fail()
+        settings = settings_rows[0]
+        logo_authority = logo_row()
+        if apply:
+            project_public_site_logo(settings_id=settings.id, logo_asset_id=settings.logo_asset_id)
+            if (Asset.objects.filter(pk=LOGO_ASSET_ID).exists()
+                    or AssetFile.objects.filter(pk=LOGO_FILE_ID).exists()
+                    or AssetUsage.objects.filter(asset_id=LOGO_ASSET_ID).exists()):
+                fail()
+            logo_baseline = {
+                "settings_id": str(settings.id), "old_logo_id": str(settings.logo_asset_id),
+                "old_generation": settings.settings_generation,
+                "settings_unchanged_sha256": settings_unchanged_digest(settings),
+                "old_logo_metadata_sha256": old_logo_metadata_digest(settings.id, settings.logo_asset_id),
+                "new_asset_id": logo_authority["asset_id"], "new_file_id": logo_authority["file_id"],
+                "new_sha256": logo_authority["sha256"], "new_bytes": logo_authority["byte_size"],
+            }
+            validate_logo_baseline(logo_baseline)
+        set_stage("DB_CONTENT_LOAD")
         content_queryset = PageContent.objects.select_related("page")
         if apply:
             content_queryset = content_queryset.select_for_update()
@@ -479,8 +642,8 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
             ):
                 fail()
             candidates: dict[str, tuple[object, dict[str, object], str, tuple[object, ...]]] = {}
-            for row in rows:
-                content = contents[str(row["page_id"])]
+            for page_id in page_ids:
+                content = contents[str(page_id)]
                 set_stage("DB_CONTENT_PRESTATE")
                 if (
                     canonical_payload_hash(content.current_payload) != content.current_hash
@@ -524,11 +687,13 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
 
             set_stage("DB_BASELINE_WRITE")
             map019_body = candidates[MAP019_PAGE_ID][1]["fields"]["media"]["body"]
-            if map019_body not in ([], [INFOGRAPHIC_ASSET_ID]):
+            before_after_ids = [row["asset_id"] for row in service_body_media_rows()]
+            if map019_body not in (before_after_ids, before_after_ids + [INFOGRAPHIC_ASSET_ID]):
                 fail()
-            map019_infographic_preserved = map019_body == [INFOGRAPHIC_ASSET_ID]
+            map019_infographic_preserved = map019_body == before_after_ids + [INFOGRAPHIC_ASSET_ID]
             write_baseline({
-                "schema": "estakada.r7-owner-projection-baseline-v2",
+                "schema": "estakada.r7-owner-projection-baseline-v4",
+                "site_logo": logo_baseline,
                 "map019_infographic_preserved": map019_infographic_preserved,
                 "pages": {
                     page_id: {
@@ -573,31 +738,31 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
                 scope=UsageScope.PAGE_CURRENT,
                 target_uuid=uuid.UUID(MAP019_PAGE_ID),
                 slot="body",
-                position=0,
             )
             if infographic_body_usage.exists():
                 fail()
             if baseline["map019_infographic_preserved"]:
                 if infographic_usage.count() != 1:
                     fail()
-                infographic_usage.update(slot="body")
+                infographic_usage.update(slot="body", position=2)
             elif infographic_usage.exists():
                 fail()
 
             set_stage("DB_USAGE_BIND")
             for row in rows:
-                content, candidate, current_hash, _previous = candidates[str(row["page_id"])]
                 AssetUsage.objects.create(
                     id=usage_id(row),
                     asset_id=uuid.UUID(str(row["asset_id"])),
                     scope=UsageScope.PAGE_CURRENT,
-                    target_uuid=content.page_id,
-                    slot="hero",
-                    position=0,
+                    target_uuid=uuid.UUID(str(row["page_id"])),
+                    slot=str(row["slot"]),
+                    position=int(row["position"]),
                 )
+            for content, candidate, current_hash, _previous in candidates.values():
                 content.current_payload = candidate
                 content.current_hash = current_hash
                 content.save(update_fields=("current_payload", "current_hash"))
+            site_logo_projection(settings, baseline["site_logo"], apply=True)
 
             set_stage("DB_POSTSTATE_REFRESH")
             refreshed = {
@@ -617,6 +782,7 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
         else:
             set_stage("DB_BASELINE_READ")
             baseline = read_baseline()
+            site_logo_projection(settings, baseline["site_logo"], apply=False)
 
         set_stage("DB_POSTSTATE_VERIFY")
         for page_id in sorted(contents):
@@ -638,7 +804,7 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
             str(item.id): item
             for item in AssetFile.objects.filter(id__in=file_ids)
         }
-        if len(assets) != 58 or len(files) != 58:
+        if len(assets) != SERVICE_ADDED_FILES or len(files) != SERVICE_ADDED_FILES:
             fail()
         for row in rows:
             content = contents[str(row["page_id"])]
@@ -646,12 +812,15 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
                 media = content.current_payload["fields"]["media"]
             except (KeyError, TypeError):
                 fail()
-            expected_map019_body = (
+            expected_map019_body = [body_row["asset_id"] for body_row in service_body_media_rows()] + (
                 [INFOGRAPHIC_ASSET_ID]
                 if baseline["map019_infographic_preserved"]
                 else []
             )
-            if media["hero"] != row["asset_id"] or (
+            if (
+                (row["slot"] == "hero" and media["hero"] != row["asset_id"])
+                or (row["slot"] == "body" and media["body"][row["position"]] != row["asset_id"])
+            ) or (
                 str(content.page_id) == MAP019_PAGE_ID
                 and media["body"] != expected_map019_body
             ):
@@ -691,7 +860,7 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
                 or file.height is not None
             ):
                 fail()
-        if AssetUsage.objects.filter(id__in=projected_usage_ids).count() != 58:
+        if AssetUsage.objects.filter(id__in=projected_usage_ids).count() != SERVICE_ADDED_FILES:
             fail()
         for row in rows:
             projected = AssetUsage.objects.filter(id=usage_id(row)).values_list(
@@ -701,8 +870,8 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
                 uuid.UUID(str(row["asset_id"])),
                 UsageScope.PAGE_CURRENT,
                 uuid.UUID(str(row["page_id"])),
-                "hero",
-                0,
+                row["slot"],
+                row["position"],
             )]:
                 fail()
 
@@ -711,9 +880,9 @@ def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
     from django.db import transaction
 
     from modules.media.models import Asset, AssetFile, AssetUsage
-    from modules.pages.models import PageContent
+    from modules.pages.models import PageContent, SiteSettings
 
-    page_ids = [uuid.UUID(str(row["page_id"])) for row in rows]
+    page_ids = list(dict.fromkeys(uuid.UUID(str(row["page_id"])) for row in rows))
     asset_ids = [uuid.UUID(str(row["asset_id"])) for row in rows]
     file_ids = [uuid.UUID(str(row["file_id"])) for row in rows]
     usage_ids = [usage_id(row) for row in rows]
@@ -729,6 +898,12 @@ def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
 
     def snapshot() -> str:
         value = {
+            "site_settings": list(SiteSettings.objects.order_by("id").values()),
+            "site_usages": list(AssetUsage.objects.filter(scope="SITE_SETTINGS").order_by("id").values()),
+            "old_logo_assets": list(Asset.objects.filter(pk__in=SiteSettings.objects.values("logo_asset_id")).order_by("id").values()),
+            "old_logo_files": list(AssetFile.objects.filter(asset_id__in=SiteSettings.objects.values("logo_asset_id")).order_by("id").values()),
+            "logo_assets": list(Asset.objects.filter(pk=LOGO_ASSET_ID).values()),
+            "logo_files": list(AssetFile.objects.filter(pk=LOGO_FILE_ID).values()),
             "content": list(PageContent.objects.filter(page_id__in=page_ids).order_by("page_id").values()),
             "assets": list(Asset.objects.filter(id__in=asset_ids).order_by("id").values()),
             "files": list(AssetFile.objects.filter(id__in=file_ids).order_by("id").values()),
@@ -762,26 +937,26 @@ def main() -> None:
     import django
 
     django.setup()
-    from rebuild3_importer.service_media import service_media_rows
+    from rebuild3_importer.service_media import service_projection_media_rows
 
     set_stage("SERVICE_AUTHORITY")
-    rows = service_media_rows()
+    rows = service_projection_media_rows()
     if sys.argv[1] == "probe":
         database_rollback_probe(rows)
         print("R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback")
     elif sys.argv[1] == "apply":
-        copy_files(rows)
+        copy_files(rows + (logo_row(),))
         database_projection(rows, apply=True)
-        files, byte_count, digest = verify_files(rows)
+        files, byte_count, digest = verify_files(rows + (logo_row(),))
         print(
-            "R7_OWNER_PROJECTION_APPLY_OK assets=58 files=58 usages=58 "
+            "R7_OWNER_PROJECTION_APPLY_OK assets=61 files=61 usages=60 site_logos=1 "
             f"media_files={files} media_bytes={byte_count} media_sha256={digest}"
         )
     else:
         database_projection(rows, apply=False)
-        files, byte_count, digest = verify_files(rows)
+        files, byte_count, digest = verify_files(rows + (logo_row(),))
         print(
-            "R7_OWNER_PROJECTION_VERIFY_OK assets=58 files=58 usages=58 "
+            "R7_OWNER_PROJECTION_VERIFY_OK assets=61 files=61 usages=60 site_logos=1 "
             f"media_files={files} media_bytes={byte_count} media_sha256={digest}"
         )
 

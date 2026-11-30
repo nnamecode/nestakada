@@ -21,7 +21,7 @@ from .test_publication import PASSWORD, PublicationFixture
 
 class MoveFixture(PublicationFixture):
     def make_move_fixture(self):
-        owner, settings, target = self.make_fixture(published=True)
+        owner, settings, target = self.make_fixture(published=False)
         source = Page.objects.create(
             name="Source", kind=PageKind.ARTICLE, position=2, is_published=False
         )
@@ -61,7 +61,7 @@ class PageMoveCommandTests(MoveFixture, TestCase):
         )
         descendant = Page.objects.create(
             name="Descendant", kind=PageKind.ARTICLE, parent=target,
-            position=0, is_published=True,
+            position=0, is_published=False,
         )
         for route_target, mode in (
             ("/descendant/", "PRIMARY"),
@@ -318,15 +318,23 @@ class PageMoveCommandTests(MoveFixture, TestCase):
             self.assertFalse(AuditEvent.objects.exists())
 
     def test_public_navigation_changes_parent_but_preserves_exact_route(self) -> None:
-        owner, settings, target = self.make_fixture(published=True)
-        source = Page.objects.create(
-            name="Hidden", kind=PageKind.ARTICLE, position=2, is_published=False
-        )
+        owner, settings, target = self.make_fixture(published=True, public_ready=True)
+        source = target.parent
+        source.is_published = False
+        source.save(update_fields=("is_published",))
         destination = Page.objects.create(
-            name="Published", kind=PageKind.ARTICLE, position=3, is_published=True
+            name="Published", kind=PageKind.ARTICLES_CATALOG, position=3,
+            is_published=True,
         )
         Route.objects.create(
-            page=destination, target="/destination/", mode="PRIMARY", outcome=PageKind.ARTICLE
+            page=destination, target="/destination/", mode="PRIMARY",
+            outcome=PageKind.ARTICLES_CATALOG,
+        )
+        source_content = PageContent.objects.get(page=source)
+        PageContent.objects.create(
+            page=destination, current_payload=source_content.current_payload,
+            current_hash=source_content.current_hash, current_author=owner,
+            current_created_at=source_content.current_created_at,
         )
         Page.objects.filter(pk=target.id).update(parent=source, position=0)
         route_before = Route.objects.get(page=target).target

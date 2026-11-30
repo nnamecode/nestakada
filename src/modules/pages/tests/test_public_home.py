@@ -35,6 +35,7 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
     def setUp(self) -> None:
         self.client = Client()
         self.make_base()
+        self.review_page, self.review_assets, self.review_urls = self._make_reviews()
         self.page, self.payload = self._make_home()
 
     def _asset(self, *, gallery: bool = False) -> Asset:
@@ -191,6 +192,38 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
                 )
         return page, payload
 
+    def _make_reviews(self) -> tuple[Page, list[Asset], list[str]]:
+        page = Page.objects.get(kind=PageKind.REVIEWS)
+        payload = _payload(PageKind.REVIEWS)
+        assets: list[Asset] = []
+        urls: list[str] = []
+        reviews = []
+        for position, video_id in enumerate(
+            ("4TrRalaNkT8", "aFwP0Ahry3A", "Yrd3pRcFDwI", "LRaZ46Jilic", "jOmJEtGa1Pc", "0QN2bPlOvgU", "pmucl0ww68U", "nAyo9rIIXfA", "yrDWcfF5fyY", "jB_lPvIgk2Y")
+        ):
+            asset = self._asset()
+            assets.append(asset)
+            url = f"https://www.youtube.com/watch?v={video_id}"
+            urls.append(url)
+            reviews.append({"title": f"Видео-отзыв {position + 1:02d}", "https_url": url, "caption": ""})
+            AssetUsage.objects.create(
+                asset=asset,
+                scope=UsageScope.PAGE_CURRENT,
+                target_uuid=page.id,
+                slot="thumbnail",
+                position=position,
+            )
+        payload["fields"]["reviews"] = reviews
+        payload["fields"]["media"]["thumbnail"] = [str(asset.id) for asset in assets]
+        PageContent.objects.create(
+            page=page,
+            current_payload=payload,
+            current_hash=canonical_payload_hash(payload),
+            current_author=self.owner,
+            current_created_at=timezone.now(),
+        )
+        return page, assets, urls
+
     def _save_payload(self, payload: dict) -> None:
         content = PageContent.objects.get(page=self.page)
         content.current_payload = payload
@@ -203,19 +236,7 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
         *,
         photo_count: int = 2,
     ) -> tuple[Page, GalleryAlbum, list[Asset], list[str], str]:
-        self.position += 1
-        catalog = Page.objects.create(
-            name="Галерея работ",
-            kind=PageKind.GALLERY_CATALOG,
-            position=self.position,
-            is_published=True,
-        )
-        Route.objects.create(
-            page=catalog,
-            target="/gallery-of-works/",
-            mode=RouteMode.PRIMARY,
-            outcome=PageKind.GALLERY_CATALOG,
-        )
+        catalog = Page.objects.get(kind=PageKind.GALLERY_CATALOG)
         catalog_payload = _payload(PageKind.GALLERY_CATALOG)
         PageContent.objects.create(
             page=catalog,
@@ -294,8 +315,21 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
         self.assertEqual(html.count('data-gallery-thumb='), 6)
         self.assertNotIn('class="es-work-card" href=', html)
         self.assertIn('es-all-works" href="/gallery-of-works/"', html)
-        self.assertEqual(html.count("/legacy-public.webp"), 6)
-        self.assertEqual(html.count("/main.webp"), 15)
+        self.assertEqual(html.count("/legacy-public.webp"), 18)
+        self.assertEqual(html.count("/main.webp"), 18)
+        self.assertEqual(html.count('class="es-video-reviews-banner"'), 1)
+        self.assertEqual(html.count('target="_blank" rel="noopener noreferrer" aria-label="Смотреть Видео-отзыв'), 3)
+        for asset, url in zip(self.review_assets[:3], self.review_urls[:3], strict=True):
+            self.assertIn(f'/media/img/{asset.id}/main.webp', html)
+            self.assertIn(f'href="{url}"', html)
+        self.assertNotIn("i.ytimg.com", html)
+        previews = html.split('<div class="es-video-previews"', 1)[1].split('</div>', 1)[0]
+        self.assertEqual(previews.count('<a href='), 3)
+        self.assertNotIn('aria-disabled=', previews)
+        self.assertIn(
+            'href="https://example.test/map" target="_blank" rel="noopener noreferrer"',
+            html,
+        )
         for forbidden in (
             "<form",
             "<input",
@@ -324,12 +358,50 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
         self.assertEqual(html.count('data-gallery-thumb='), 7)
         self.assertNotIn(f'href="{target}"', html)
 
+    def test_home_video_previews_fail_closed_with_unavailable_reviews_source(self) -> None:
+        self.review_page.is_published = False
+        self.review_page.save(update_fields=("is_published",))
+        response = self.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'class="es-video-reviews-banner"', response.content)
+        self.assertIn(b'es-yandex-widget', response.content)
+
+        self.review_page.is_published = True
+        self.review_page.save(update_fields=("is_published",))
+        AssetUsage.objects.filter(
+            target_uuid=self.review_page.id,
+            scope=UsageScope.PAGE_CURRENT,
+            position=0,
+        ).delete()
+        response = self.get("/")
+        self.assertEqual((response.status_code, response.content), (503, b"UNAVAILABLE"))
+
+    def test_home_video_projection_does_not_hide_gallery_drift(self) -> None:
+        _page, album, _assets, _urls, _target = self._bind_first_work_to_album()
+        from .. import public as public_projection
+
+        original_project_reviews = public_projection.project_reviews
+
+        def project_reviews_with_gallery_drift(*args, **kwargs):
+            document = original_project_reviews(*args, **kwargs)
+            GalleryAlbum.objects.filter(pk=album.pk).update(generation=2)
+            return document
+
+        with patch(
+            "modules.pages.public.project_reviews",
+            side_effect=project_reviews_with_gallery_drift,
+        ):
+            response = self.get("/")
+        self.assertEqual((response.status_code, response.content), (503, b"UNAVAILABLE"))
+
     def test_bound_home_work_rejects_invalid_topology_media_and_photo_cap(self) -> None:
         album_page, _album, assets, _urls, _target = self._bind_first_work_to_album()
         album_page.parent.is_published = False
         album_page.parent.save(update_fields=("is_published",))
         response = self.get("/")
-        self.assertEqual((response.status_code, response.content), (503, b"UNAVAILABLE"))
+        self.assertEqual(response.status_code, 200)
+        for photo_url in _urls:
+            self.assertIn(photo_url, response.content.decode())
 
         album_page.parent.is_published = True
         album_page.parent.save(update_fields=("is_published",))
@@ -467,7 +539,8 @@ class PublicHomeTests(PublicHttpFixture, TestCase):
         source.save(update_fields=("is_published",))
         html = self.get("/").content.decode()
         self.assertNotIn("/services/group-1/work/", html)
-        self.assertNotIn("<summary>Группа 1</summary>", html)
+        self.assertNotIn('data-price="group-1"', html)
+        self.assertNotIn('data-panel="group-1"', html)
 
     def test_media_usage_or_profile_drift_is_fail_closed(self) -> None:
         usage = AssetUsage.objects.filter(

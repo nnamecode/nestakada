@@ -1,0 +1,53 @@
+/* D-1866 / HRESP07: shared header, loaded after all family styles. */
+#estakada-public-v4 .es-header{position:relative;display:block;min-height:0;padding:0;border-bottom:1px solid #d9dcd5;background:#fff;color:#202222}
+#estakada-public-v4 .es-header-top{display:flex;align-items:center;gap:32px;padding:20px clamp(16px,2.5vw,40px)}
+#estakada-public-v4 .es-header .es-brand{display:block;flex:0 0 165px;order:0;margin:0 auto 0 0}
+#estakada-public-v4 .es-header .es-brand img{display:block;width:165px;max-width:100%;height:auto;object-fit:contain;filter:none}
+#estakada-public-v4 .es-header-contacts{display:flex;align-items:center;gap:26px;flex:0 1 auto;min-width:0;max-width:100%;margin:0;text-align:left}
+#estakada-public-v4 .es-header-socials{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+#estakada-public-v4 .es-header-socials span{display:block;width:28px;height:28px}
+#estakada-public-v4 .es-header-socials img{display:block;width:28px;height:28px;object-fit:contain}
+#estakada-public-v4 .es-header-award{display:block;flex:0 0 150px;padding:0;border:0}
+#estakada-public-v4 .es-header-award img{display:block;width:150px;height:66px;max-width:100%;object-fit:contain}
+#estakada-public-v4 .es-header-address{display:flex;flex-direction:column;justify-content:center;flex:0 1 auto;min-width:0;max-width:none;margin:0;padding:0;border:0;text-align:left;line-height:1.45}
+#estakada-public-v4 .es-header-address span{display:block;max-width:none;font:550 15px/1.45 Inter,Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#202222}
+#estakada-public-v4 .es-header-phone{display:flex;flex-direction:column;justify-content:center;gap:4px;flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:0;border:0;text-align:left;line-height:1.2}
+#estakada-public-v4 .es-header-phone strong{display:block;max-width:100%;font:600 27px/1.2 Oswald,"Arial Narrow",Arial,sans-serif;letter-spacing:.01em;white-space:normal;overflow-wrap:anywhere;color:#202222}
+#estakada-public-v4 .es-header-phone span{display:block;max-width:230px;font:400 13px/1.45 Inter,Arial,sans-serif;white-space:normal;overflow-wrap:anywhere;color:#666b68}
+#estakada-public-v4 .es-header .es-menu-button{display:none}
+#estakada-public-v4 .es-header nav{position:static;display:flex;flex-wrap:wrap;flex-direction:row;align-items:stretch;justify-content:space-between;gap:0 24px;width:100%;max-width:100%;margin:0;padding:0 clamp(16px,2.5vw,40px);border:0;background:#232524;box-shadow:none;color:#fff;font:500 20px/1.3 Oswald,"Arial Narrow",Arial,sans-serif;letter-spacing:0;white-space:normal}
+#estakada-public-v4 .es-header nav a{position:relative;display:flex;align-items:center;flex:0 1 auto;width:auto;max-width:100%;margin:0;padding:15px 0;border:0;text-decoration:none;text-transform:uppercase;white-space:normal;overflow-wrap:anywhere;color:#fff;font:inherit}
+#estakada-public-v4 .es-header nav a:hover,#estakada-public-v4 .es-header nav a.is-current{color:#ff963e}
+#estakada-public-v4 .es-header nav a.is-current:after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;background:#e2741f}
+#estakada-public-v4 .es-header a:focus-visible,#estakada-public-v4 .es-header button:focus-visible{outline:3px solid #e2741f;outline-offset:3px}
+/* Include fractional widths above 1100px; the later mobile rules win at 1100px. */
+@media(min-width:1100px) and (max-width:1250px){
+ #estakada-public-v4 .es-header-contacts{gap:18px}
+ #estakada-public-v4 .es-header-address span{font-size:14px}
+}
+@media(max-width:1100px){
+ #estakada-public-v4 .es-header-top{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand toggle" "contacts contacts";gap:16px 24px;padding:18px 20px}
+ #estakada-public-v4 .es-header .es-brand{grid-area:brand;max-width:140px;margin:0}
+ #estakada-public-v4 .es-header .es-brand img{width:140px}
+ #estakada-public-v4 .es-header .es-menu-button{grid-area:toggle;display:block;justify-self:end;align-self:center;order:0;flex:none;width:44px;height:44px;margin:0;padding:8px;border:1px solid #d7d7d3;border-radius:6px;background:#fff}
+ #estakada-public-v4 .es-header .es-menu-button span{display:block;width:24px;height:2px;margin:5px auto;background:#111}
+ #estakada-public-v4 .es-header-contacts{grid-area:contacts;justify-self:end;justify-content:flex-end;flex-wrap:wrap;gap:20px;width:auto;max-width:100%;margin:0;padding:0;border:0}
+ #estakada-public-v4 .es-header-phone strong{font-size:25px}
+ #estakada-public-v4 .es-header-address{flex:0 1 auto;max-width:100%}
+ #estakada-public-v4 .es-header-address span{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+ #estakada-public-v4 .es-header nav{display:none;position:static;flex-direction:row;align-items:stretch;gap:0 20px;padding:4px 20px;border:0;background:#232524;box-shadow:none}
+ #estakada-public-v4 .es-header nav[data-open="true"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #estakada-public-v4 .es-header nav a{width:auto;padding:13px 0;border:0;font-size:19px}
+}
+@media(max-width:560px){
+ #estakada-public-v4 .es-header-top{padding:16px;gap:16px}
+ #estakada-public-v4 .es-header .es-brand{max-width:125px}
+ #estakada-public-v4 .es-header .es-brand img{width:125px}
+ #estakada-public-v4 .es-header-contacts{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"socials award" "address address" "phone phone";width:100%;gap:16px}
+ #estakada-public-v4 .es-header-socials{grid-area:socials;align-self:center}
+ #estakada-public-v4 .es-header-award{grid-area:award;justify-self:end;width:150px}
+ #estakada-public-v4 .es-header-address{grid-area:address;justify-self:end;max-width:100%}
+ #estakada-public-v4 .es-header-phone{grid-area:phone;justify-self:end}
+ #estakada-public-v4 .es-header-phone strong{font-size:26px}
+ #estakada-public-v4 .es-header nav a{font-size:18px}
+}

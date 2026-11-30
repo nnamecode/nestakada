@@ -51,7 +51,7 @@
         <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ document.photos|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for photo in document.photos %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ photo.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
       </dialog>
     </div>
-    <p class="es-gallery-back"><a href="/gallery-of-works/">← Все работы</a></p>
+    {% if document.breadcrumbs|length > 1 %}<p class="es-gallery-back"><a href="{{ document.breadcrumbs.0.target }}">← Все работы</a></p>{% endif %}
   {% endif %}
 </section>
 {% endblock %}

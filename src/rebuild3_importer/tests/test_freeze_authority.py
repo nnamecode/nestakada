@@ -23,7 +23,7 @@ from rebuild3_importer.freeze_authority import (
     compose_page_route_authority,
     freeze_capture_digest,
 )
-from rebuild3_importer.service_media import service_media_rows
+from rebuild3_importer.service_media import service_body_media_rows, service_media_rows
 from rebuild3_importer.content import validate_payload
 from rebuild3_importer.errors import ManifestError
 from rebuild3_importer.source import SourceSession
@@ -328,7 +328,8 @@ class PageRouteAuthorityTests(TestCase):
         map019 = next(row for row in service_pages if row["id"] == "080d64ee-4ce1-5399-b672-83dc22f9f8bf")
         self.assertEqual(
             map019["current_payload"]["fields"]["media"]["body"],
-            ["6fa5cdd8-dabd-52ab-b994-4e10ef2cb2c8"],
+            [row["asset_id"] for row in service_body_media_rows()]
+            + ["6fa5cdd8-dabd-52ab-b994-4e10ef2cb2c8"],
         )
 
         for target, name in (

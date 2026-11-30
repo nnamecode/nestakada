@@ -1,0 +1,18 @@
+{% if document.related_works %}
+<section class="es-section es-works es-service-related-works" aria-labelledby="es-service-works-title">
+  <p class="es-service-works-kicker">Примеры выполненных работ</p><h2 id="es-service-works-title">Наши <mark>работы</mark></h2>
+  <div class="es-work-grid">
+    {% for item in document.related_works %}
+    <div class="es-work-card-wrap" data-gallery-viewer>
+      <button type="button" class="es-work-card" data-gallery-open="0" aria-haspopup="dialog"><img src="{{ item.image.url }}" alt="{{ item.image.alt }}"{% if item.image.width %} width="{{ item.image.width }}" height="{{ item.image.height }}"{% endif %} loading="lazy"><span class="es-work-card-body"><span>{{ item.photo_count_text }}</span><span class="es-work-card-title">{{ item.label|linebreaksbr }}</span><i aria-hidden="true">↗</i></span></button>
+      <dialog class="es-gallery-dialog" aria-labelledby="es-service-gallery-title-{{ forloop.counter }}" data-gallery-dialog>
+        <header><div><p>Фотогалерея работ</p><h2 id="es-service-gallery-title-{{ forloop.counter }}">{{ item.label }}</h2></div><button type="button" class="es-gallery-close" data-gallery-close aria-label="Закрыть галерею">×</button></header>
+        <div class="es-gallery-stage">{% for photo in item.photos %}<img src="{{ photo.url }}" alt="{{ photo.alt }}"{% if photo.width %} width="{{ photo.width }}" height="{{ photo.height }}"{% endif %}{% if not forloop.first %} hidden loading="lazy"{% endif %} data-gallery-photo>{% endfor %}<button type="button" class="es-gallery-arrow es-gallery-prev" data-gallery-prev aria-label="Предыдущее фото">←</button><button type="button" class="es-gallery-arrow es-gallery-next" data-gallery-next aria-label="Следующее фото">→</button></div>
+        <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ item.photos|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for photo in item.photos %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ photo.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
+      </dialog>
+    </div>
+    {% endfor %}
+  </div>
+  <a class="es-button es-button-orange es-all-works" href="/gallery-of-works/">Все наши работы <span>↗</span></a>
+</section>
+{% endif %}

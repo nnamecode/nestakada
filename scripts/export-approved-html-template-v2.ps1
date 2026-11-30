@@ -79,17 +79,20 @@ function Resolve-DocumentUri([string]$Raw, [Uri]$DocumentUri) {
     return $resolved
 }
 
-function Invoke-LocalGet([Net.Http.HttpClient]$Client, [Uri]$Uri, [bool]$AllowSingleRedirect = $false) {
+function Invoke-LocalGet([Net.Http.HttpClient]$Client, [Uri]$Uri, [bool]$AllowSingleRedirect = $false, [Threading.CancellationTokenSource]$Deadline = $null) {
     if (![string]::Equals($Uri.Scheme, $baseUri.Scheme, [StringComparison]::OrdinalIgnoreCase) -or
         ![string]::Equals($Uri.Authority, $baseUri.Authority, [StringComparison]::OrdinalIgnoreCase)) {
         Fail-Export 'TEMPLATE2_EXTERNAL_FETCH_REFUSED'
     }
     $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $Uri)
     $response = $null
+    $ownsDeadline = $null -eq $Deadline
+    if ($ownsDeadline) { $Deadline = [Threading.CancellationTokenSource]::new(20000) }
     try {
         $response = $Client.SendAsync(
             $request,
-            [Net.Http.HttpCompletionOption]::ResponseHeadersRead
+            [Net.Http.HttpCompletionOption]::ResponseHeadersRead,
+            $Deadline.Token
         ).GetAwaiter().GetResult()
         if ([int]$response.StatusCode -in @(301, 302, 307, 308)) {
             if (!$AllowSingleRedirect -or $null -eq $response.Headers.Location) {
@@ -100,7 +103,7 @@ function Invoke-LocalGet([Net.Http.HttpClient]$Client, [Uri]$Uri, [bool]$AllowSi
                 ![string]::IsNullOrEmpty($redirect.Fragment)) {
                 Fail-Export 'TEMPLATE2_REDIRECT_TARGET_INVALID'
             }
-            $followed = Invoke-LocalGet $Client $redirect $false
+            $followed = Invoke-LocalGet $Client $redirect $false $Deadline
             $followed.Redirected = $true
             return $followed
         }
@@ -111,12 +114,12 @@ function Invoke-LocalGet([Net.Http.HttpClient]$Client, [Uri]$Uri, [bool]$AllowSi
             [long]$response.Content.Headers.ContentLength -gt 32MB) {
             Fail-Export 'TEMPLATE2_RESPONSE_SIZE_INVALID'
         }
-        $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $stream = $response.Content.ReadAsStreamAsync($Deadline.Token).GetAwaiter().GetResult()
         $memory = [IO.MemoryStream]::new()
         try {
             $buffer = [byte[]]::new(65536)
             $total = [long]0
-            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            while (($read = $stream.ReadAsync($buffer, 0, $buffer.Length, $Deadline.Token).GetAwaiter().GetResult()) -gt 0) {
                 $total += $read
                 if ($total -gt 32MB) { Fail-Export 'TEMPLATE2_RESPONSE_SIZE_INVALID' }
                 $memory.Write($buffer, 0, $read)
@@ -135,10 +138,12 @@ function Invoke-LocalGet([Net.Http.HttpClient]$Client, [Uri]$Uri, [bool]$AllowSi
         }
     } catch {
         if ([string]$_.Exception.Message -match '^TEMPLATE2_[A-Z0-9_]+$') { throw }
+        if ($Deadline.IsCancellationRequested) { Fail-Export 'TEMPLATE2_HTTP_TIMEOUT' }
         Fail-Export 'TEMPLATE2_HTTP_TRANSPORT_FAILED'
     } finally {
         if ($null -ne $response) { $response.Dispose() }
         $request.Dispose()
+        if ($ownsDeadline) { $Deadline.Dispose() }
     }
 }
 

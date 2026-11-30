@@ -93,7 +93,11 @@ def submit_service_request(request: HttpRequest) -> HttpResponse:
         if request.content_type != "application/x-www-form-urlencoded" or request.FILES:
             raise IntakeValidationError("INVALID_INPUT")
         post = request.POST
-        if frozenset(post) != _FIELDS or any(len(post.getlist(key)) != 1 for key in _FIELDS):
+        keys = frozenset(post)
+        if (
+            keys not in (_FIELDS, _FIELDS | {"csrfmiddlewaretoken"})
+            or any(len(post.getlist(key)) != 1 for key in keys)
+        ):
             raise IntakeValidationError("INVALID_INPUT")
         submission = normalize_submission(
             {key: post[key] for key in _FIELDS},

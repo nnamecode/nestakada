@@ -1112,6 +1112,111 @@ def _save_position(page: Page, position: int) -> None:
     page.save(update_fields=("position",))
 
 
+def _readiness_graph() -> tuple:
+    rows = tuple(Page.objects.order_by("id").values_list(
+        "id", "parent_id", "kind", "is_published", "position",
+    )[:_MOVE_GRAPH_CAP + 1])
+    if len(rows) > _MOVE_GRAPH_CAP:
+        raise PageCommandError("TREE_UNAVAILABLE")
+    return rows
+
+
+def _readiness_scope(graph: tuple, target_id: uuid.UUID, destination_id=None):
+    by_id = {row[0]: row for row in graph}
+    if target_id not in by_id:
+        raise PageCommandError("PAGE_NOT_FOUND")
+    subtree = {target_id}
+    while True:
+        expanded = subtree | {row[0] for row in graph if row[1] in subtree}
+        if expanded == subtree:
+            break
+        subtree = expanded
+    ancestors = set()
+    for start in (by_id[target_id][1], destination_id):
+        seen = set()
+        current = start
+        while current is not None:
+            if current in seen or current not in by_id or current in subtree:
+                raise PageCommandError("TREE_UNAVAILABLE")
+            seen.add(current)
+            ancestors.add(current)
+            current = by_id[current][1]
+    return subtree, ancestors
+
+
+def _assert_candidate_readiness(graph: tuple, subtree: set, ancestors: set, *, code: str):
+    from .public import (
+        PublicBlank, PublicPage, PublicReadError,
+        project_public_document, resolve_public_target,
+    )
+
+    by_id = {row[0]: row for row in graph}
+    required_parents = {
+        PageKind.ARTICLE: {PageKind.ARTICLES_CATALOG},
+        PageKind.GALLERY_ALBUM: {PageKind.GALLERY_CATALOG},
+        PageKind.SERVICE_CATALOG: {PageKind.SERVICES_MASTER_CATALOG},
+        PageKind.SERVICE_SECTION_OVERVIEW: {PageKind.SERVICES_MASTER_CATALOG},
+        PageKind.SERVICE_DETAIL: {
+            PageKind.SERVICES_MASTER_CATALOG, PageKind.SERVICE_CATALOG,
+            PageKind.SERVICE_SECTION_OVERVIEW,
+        },
+        PageKind.LEGACY_NEWS_ARTICLE: {PageKind.LEGACY_NEWS_CATALOG},
+    }
+    try:
+        for page_id in subtree | ancestors:
+            row = by_id[page_id]
+            parent = by_id.get(row[1])
+            children = [child for child in graph if child[1] == page_id]
+            # A gallery catalog validates even hidden direct children.
+            if row[2] == PageKind.GALLERY_CATALOG and (
+                len(children) > 64 or any(child[2] != PageKind.GALLERY_ALBUM for child in children)
+            ):
+                raise PublicReadError("UNAVAILABLE")
+            if not row[3]:
+                continue
+            allowed = required_parents.get(row[2])
+            if allowed is None:
+                if parent is not None:
+                    raise PublicReadError("UNAVAILABLE")
+            elif parent is None or parent[2] not in allowed:
+                raise PublicReadError("UNAVAILABLE")
+            if row[2] == PageKind.LEGACY_NEWS_CATALOG and (
+                len(children) != 3 or any(
+                    child[2] != PageKind.LEGACY_NEWS_ARTICLE or not child[3]
+                    or any(descendant[1] == child[0] for descendant in graph)
+                    for child in children
+                )
+            ):
+                raise PublicReadError("UNAVAILABLE")
+            if row[2] in {
+                PageKind.ARTICLE, PageKind.LEGACY_NEWS_ARTICLE,
+                PageKind.LEGACY_PARTNER_LINKS, PageKind.LEGACY_DIRECTOR_MESSAGE,
+                PageKind.LEGACY_EMPTY_MAIN, PageKind.LEGACY_UNDER_CONSTRUCTION,
+                PageKind.LEGACY_CAMERA_SCHEDULE_TEXT,
+            } and any(child[3] for child in children):
+                raise PublicReadError("UNAVAILABLE")
+            if row[2] == PageKind.ARTICLES_CATALOG and any(
+                child[3] and (child[2] != PageKind.ARTICLE or any(
+                    descendant[1] == child[0] for descendant in graph
+                )) for child in children
+            ):
+                raise PublicReadError("UNAVAILABLE")
+        for page_id in sorted(subtree, key=str):
+            if not by_id[page_id][3]:
+                continue
+            primary = list(Route.objects.filter(page_id=page_id, mode=RouteMode.PRIMARY)
+                           .values_list("target", flat=True)[:2])
+            if len(primary) != 1:
+                raise PublicReadError("UNAVAILABLE")
+            resolved = resolve_public_target(primary[0])
+            if not isinstance(resolved, PublicPage) or isinstance(
+                project_public_document(resolved), PublicBlank,
+            ):
+                raise PublicReadError("UNAVAILABLE")
+    except (PublicReadError, MediaUsageError, KeyError, TypeError, ValueError, ValidationError):
+        raise PageCommandError(code) from None
+
+
 def move_page(
     *,
     actor_id: object,
@@ -1155,11 +1260,16 @@ def move_page(
                 missing_target_code="PAGE_NOT_FOUND",
             )
             target_row, ancestry_rows, source_rows, destination_rows = discovered
+            readiness_graph = _readiness_graph()
+            readiness_subtree, readiness_ancestors = _readiness_scope(
+                readiness_graph, target_id, destination_id,
+            )
             affected_ids = {
                 target_id,
                 *(row[0] for row in ancestry_rows),
                 *(row[0] for row in source_rows),
                 *(row[0] for row in destination_rows),
+                *readiness_subtree, *readiness_ancestors,
             }
             locked_pages = list(
                 Page.objects.select_for_update()
@@ -1180,6 +1290,8 @@ def move_page(
                     raise PageCommandError("TREE_UNAVAILABLE") from None
                 raise
             if revalidated != discovered:
+                raise PageCommandError("TREE_UNAVAILABLE")
+            if _readiness_graph() != readiness_graph:
                 raise PageCommandError("TREE_UNAVAILABLE")
 
             page_by_id = {page.id: page for page in locked_pages}
@@ -1236,6 +1348,10 @@ def move_page(
             target = page_by_id[target_id]
             settings.structure_generation += 1
             settings.save(update_fields=("structure_generation",))
+            _assert_candidate_readiness(
+                _readiness_graph(), readiness_subtree, readiness_ancestors,
+                code="MOVE_NOT_READY",
+            )
             append_event(
                 action=Action.PAGE_MOVED,
                 actor=_actor_ref(actor),
@@ -1401,7 +1517,18 @@ def set_page_publication(
                 settings = SiteSettings.objects.select_for_update().get(singleton_key=True)
             except SiteSettings.DoesNotExist:
                 raise PageCommandError("SETTINGS_MISSING") from None
-            page = _page_lock(page_id)
+            if desired_published:
+                target_id = _move_uuid(page_id, nullable=False, code="PAGE_NOT_FOUND")
+                readiness_graph = _readiness_graph()
+                readiness_subtree, readiness_ancestors = _readiness_scope(readiness_graph, target_id)
+                affected_ids = readiness_subtree | readiness_ancestors
+                locked_pages = list(Page.objects.select_for_update()
+                                    .filter(pk__in=affected_ids).order_by("id"))
+                if len(locked_pages) != len(affected_ids) or _readiness_graph() != readiness_graph:
+                    raise PageCommandError("TREE_UNAVAILABLE")
+                page = next(item for item in locked_pages if item.id == target_id)
+            else:
+                page = _page_lock(page_id)
             if settings.structure_generation != base_structure_generation:
                 raise PageCommandError(
                     "STALE_STRUCTURE",
@@ -1437,6 +1564,11 @@ def set_page_publication(
             page.save(update_fields=("is_published",))
             settings.structure_generation += 1
             settings.save(update_fields=("structure_generation",))
+            if desired_published:
+                _assert_candidate_readiness(
+                    _readiness_graph(), readiness_subtree, readiness_ancestors,
+                    code="PUBLICATION_NOT_READY",
+                )
             append_event(
                 action=Action.PAGE_PUBLICATION_CHANGED,
                 actor=_actor_ref(actor),
@@ -1496,6 +1628,17 @@ def save_page_content(
             if canonical_payload_hash(content.current_payload) != content.current_hash:
                 raise PageCommandError("CONTENT_CORRUPT")
             previous_media = validate_payload(content.current_payload, page.kind)
+            usage_basis = {}
+            if page.kind == PageKind.HOME and "home_profile" in content.current_payload["fields"]:
+                old_previous_media = {}
+                if content.previous_payload is not None:
+                    if canonical_payload_hash(content.previous_payload) != content.previous_hash:
+                        raise PageCommandError("CONTENT_CORRUPT")
+                    old_previous_media = validate_payload(content.previous_payload, page.kind)
+                usage_basis = {
+                    "expected_current": previous_media,
+                    "expected_previous": old_previous_media,
+                }
             if actor.role == StaffRole.OWNER:
                 candidate = copy.deepcopy(changes)
             else:
@@ -1530,6 +1673,7 @@ def save_page_content(
                 page_id=page.id,
                 current=current_media,
                 previous=previous_media,
+                **usage_basis,
             )
             append_event(
                 action=Action.PAGE_CONTENT_SAVED,
@@ -1589,6 +1733,15 @@ def undo_page_content(
                 raise PageCommandError("CONTENT_CORRUPT")
             new_current_media = validate_payload(content.previous_payload, page.kind)
             new_previous_media = validate_payload(content.current_payload, page.kind)
+            usage_basis = {}
+            if page.kind == PageKind.HOME and (
+                "home_profile" in content.current_payload["fields"]
+                or "home_profile" in content.previous_payload["fields"]
+            ):
+                usage_basis = {
+                    "expected_current": new_previous_media,
+                    "expected_previous": new_current_media,
+                }
             _require_empty_refs(content.current_payload)
             _require_empty_refs(content.previous_payload)
 
@@ -1619,6 +1772,7 @@ def undo_page_content(
                 page_id=page.id,
                 current=new_current_media,
                 previous=new_previous_media,
+                **usage_basis,
             )
             append_event(
                 action=Action.PAGE_CONTENT_UNDONE,
@@ -1639,4 +1793,3 @@ def undo_page_content(
         raise PageCommandError(exc.code) from exc
     except ContentValidationError as exc:
         raise PageCommandError("INVALID_CONTENT") from exc
-    UsageScope,

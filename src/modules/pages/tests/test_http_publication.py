@@ -15,6 +15,8 @@ from .test_publication import PASSWORD, PublicationFixture
 
 
 class PublicationHttpTests(PublicationFixture, TestCase):
+    public_ready = True
+
     def setUp(self) -> None:
         self.owner, self.settings, self.page = self.make_fixture()
         self.employee = User.objects.create_user(

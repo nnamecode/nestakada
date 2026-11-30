@@ -708,7 +708,7 @@ function Invoke-OwnerProjectionHelper([string]$Mode) {
         }
         return [ordered]@{ probe = 'PASS' }
     }
-    $pattern = "^R7_OWNER_PROJECTION_$($Mode.ToUpperInvariant())_OK assets=58 files=58 usages=58 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
+    $pattern = "^R7_OWNER_PROJECTION_$($Mode.ToUpperInvariant())_OK assets=61 files=61 usages=60 site_logos=1 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
     $match = if ($result.Count -eq 1) { [regex]::Match([string]$result[0], $pattern) } else { $null }
     if ($null -eq $match -or !$match.Success) {
         Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE'
@@ -718,7 +718,7 @@ function Invoke-OwnerProjectionHelper([string]$Mode) {
         bytes = [long]$match.Groups['bytes'].Value
         sha256 = [string]$match.Groups['sha'].Value
     }
-    if ($projection.files -ne 323 -or $projection.bytes -ne 59198510) { Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE' }
+    if ($projection.files -ne 326 -or $projection.bytes -ne 59529195) { Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE' }
     return $projection
 }
 
@@ -738,7 +738,7 @@ function Invoke-OwnerProjectionSourceTests {
         '--entrypoint', 'python', $appImage, '-B', '/tools/test_rebuild7_owner_preview_projection.py'
     )
     $result = @(Invoke-Docker $args)
-    if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_TESTS_OK cases=7') {
+    if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_TESTS_OK cases=9') {
         Fail-R7 'R7_OWNER_PROJECTION_TESTS_UNAVAILABLE'
     }
 }
@@ -1273,7 +1273,7 @@ try {
             databaseNetworkInternal = 'PASS'
             ownerPreviewLoopbackOnly = 'PASS'
             ownerPreviewBridgeInternal = 'NO'
-            ownerPreviewProjection = 'exact58-assets-files-usages'
+            ownerPreviewProjection = 'exact60-page-usages-plus-one-site-logo'
             sourcePostAudit = 'PASS'
         }
     } else {

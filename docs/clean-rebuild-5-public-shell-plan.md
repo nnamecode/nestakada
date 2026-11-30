@@ -68,6 +68,10 @@ Focused code target: one pages public HTTP/shell module, one narrow media public
 
 ## Следующие slices
 
+### CORE-20 availability correction, owner continuation 2026-11-29
+
+The original mandatory exact name+URL identities are superseded only for the accepted six header slots. Select their existing targets from validated navigation roots; preserve approved baseline labels while stored names are unchanged, otherwise render the current escaped name. Hidden/deleted/moved-under-visible-parent roots are omitted, not a global503. Existing hidden-ancestor promotion and structure recapture remain. Corrupt navigation still fails closed. This resolves the conflict with allowed owner rename/publication/delete commands without altering accepted baseline URLs/order/layout. Owner decision D-1860 (2026-11-29) reconciles D032: published services/articles are automatically listed within their corresponding sections; the stable header retains the accepted six slots, and adding another top-level slot is a separate future design change. No additional root-menu mechanism is required for this MVP.
+
 1. `RB5-SLICE-002-HOME`: HOME projector/template against approved v4 and local media URLs, with external reviews/map/intake kept disabled by existing LEGAL gates.
 2. `RB5-SLICE-003-FAMILIES`: services/catalog/detail, articles, contacts/reviews/actions and gallery shells grouped into 4–5 concrete templates.
 3. `RB5-SLICE-004-OUTCOMES`: all115 URL outcomes, sitemap/robots and local Docker/browser preview.

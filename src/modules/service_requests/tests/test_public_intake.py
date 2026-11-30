@@ -1,23 +1,41 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 from unittest.mock import patch
 
 from django.db import transaction
-from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.shortcuts import render
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
+from django.urls import path
+from django.utils import timezone
 
+from modules.accounts.models import User
 from modules.audit.models import Action, AuditEvent
+from modules.service_requests.delete import delete_service_request
 from modules.service_requests.ledger import PrimaryLedger, SyntheticIndependentLedger
 from modules.service_requests.models import ServiceRequest
+from modules.service_requests.lifecycle import requests_ready, run_retention
 from modules.service_requests.public import (
     form_projection,
     intake_configuration,
     submit_service_request,
 )
+
+
+def _intake_form(request):
+    return render(request, "pages/public_home.html", {"service_request_form": form_projection()})
+
+
+urlpatterns = [
+    path("", _intake_form),
+    path("request/submit/", submit_service_request, name="service-request-submit"),
+]
 
 
 CONSENT = "Я согласен на обработку данных в течение 30 дней."
@@ -115,6 +133,96 @@ class PublicIntakeIntegrationTests(TestCase):
         response = submit_service_request(request)
         self.assertEqual((response.status_code, response.content), (400, b"INVALID_REQUEST_INPUT"))
         self.assertFalse(ServiceRequest.objects.exists())
+
+    @override_settings(ROOT_URLCONF=__name__)
+    def test_real_home_form_roundtrip_accepts_csrf_field_and_header_clients(self) -> None:
+        for use_header in (False, True):
+            with self.subTest(use_header=use_header):
+                client = Client(enforce_csrf_checks=True)
+                response = client.get("/")
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, "pages/public_home.html")
+                hidden = dict(re.findall(
+                    r'<input type="hidden" name="([^"]+)" value="([^"]*)"',
+                    response.content.decode(),
+                ))
+                self.assertIn("csrfmiddlewaretoken", hidden)
+                data = self._data() | hidden
+                token = data.pop("csrfmiddlewaretoken") if use_header else hidden["csrfmiddlewaretoken"]
+                headers = {"HTTP_X_CSRFTOKEN": token} if use_header else {}
+                with patch("modules.service_requests.public.attempt_telegram_delivery") as delivery:
+                    with self.captureOnCommitCallbacks(execute=True):
+                        posted = client.post(
+                            "/request/submit/", urlencode(data),
+                            content_type="application/x-www-form-urlencoded",
+                            HTTP_X_ESTAKADA_CLIENT_IP="127.0.0.1", **headers,
+                        )
+                self.assertEqual((posted.status_code, posted.content), (200, b"REQUEST_ACCEPTED"))
+                delivery.assert_called_once_with(uuid.UUID(data["submission_id"]), intake_configuration().telegram)
+        self.assertEqual(ServiceRequest.objects.count(), 2)
+
+    @override_settings(ROOT_URLCONF=__name__)
+    def test_real_form_rejects_missing_invalid_duplicate_csrf_and_extra_fields(self) -> None:
+        client = Client(enforce_csrf_checks=True)
+        page = client.get("/")
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.content.decode()).group(1)
+        for extra, header, status in (
+            ({}, None, 403),
+            ({"csrfmiddlewaretoken": "invalid"}, None, 403),
+            ({"csrfmiddlewaretoken": [token, token]}, token, 400),
+            ({"csrfmiddlewaretoken": token, "unexpected": "value"}, None, 400),
+        ):
+            with self.subTest(extra_keys=tuple(extra), status=status):
+                data = self._data() | extra
+                headers = {"HTTP_X_CSRFTOKEN": header} if header else {}
+                with patch("modules.service_requests.public.attempt_telegram_delivery") as delivery:
+                    posted = client.post(
+                        "/request/submit/", urlencode(data, doseq=True),
+                        content_type="application/x-www-form-urlencoded",
+                        HTTP_X_ESTAKADA_CLIENT_IP="127.0.0.1", **headers,
+                    )
+                self.assertEqual(posted.status_code, status)
+                delivery.assert_not_called()
+                self.assertFalse(ServiceRequest.objects.exists())
+                self.assertFalse(AuditEvent.objects.exists())
+
+    def test_deleted_submission_replay_cannot_resurrect_row_or_close_ledger(self) -> None:
+        owner = User.objects.create_superuser(username="nesadmin", password=None)
+        for deletion in ("retention", "owner"):
+            with self.subTest(deletion=deletion):
+                data = self._data()
+
+                def request():
+                    return self.factory.post("/request/submit/", urlencode(data),
+                                             content_type="application/x-www-form-urlencoded")
+
+                with patch("modules.service_requests.public.attempt_telegram_delivery"):
+                    self.assertEqual(submit_service_request(request()).status_code, 200)
+                if deletion == "retention":
+                    ServiceRequest.objects.update(created_at=timezone.now() - timedelta(days=31))
+                    run_retention(ledger=self.ledger, independent=self.independent, now=timezone.now())
+                else:
+                    row = ServiceRequest.objects.get()
+                    delete_service_request(
+                        actor_id=owner.id, session_generation=owner.generation,
+                        request_id=row.id, expected_created_at=row.created_at,
+                        ledger=self.ledger, independent=self.independent,
+                    )
+                self.assertFalse(ServiceRequest.objects.exists())
+                audit_before = list(AuditEvent.objects.order_by("id").values())
+                with self.ledger.locked() as session:
+                    snapshot_before = session.snapshot()
+                with patch("modules.service_requests.public.attempt_telegram_delivery") as delivery:
+                    with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                        response = submit_service_request(request())
+                self.assertEqual((response.status_code, response.content), (409, b"REQUEST_CONFLICT"))
+                self.assertEqual(callbacks, [])
+                delivery.assert_not_called()
+                self.assertFalse(ServiceRequest.objects.exists())
+                self.assertEqual(list(AuditEvent.objects.order_by("id").values()), audit_before)
+                with self.ledger.locked() as session:
+                    self.assertEqual(session.snapshot(), snapshot_before)
+                self.assertTrue(requests_ready(ledger=self.ledger, independent=self.independent))
 
 
 class PublicIntakeConfigurationFailureTests(TestCase):

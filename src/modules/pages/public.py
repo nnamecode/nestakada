@@ -5,6 +5,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 from urllib.parse import unquote, urlsplit
 
 from django.core.exceptions import ValidationError
@@ -115,6 +116,7 @@ class PublicServiceSection:
     label: str
     target: str
     items: tuple[PublicServiceLink, ...]
+    image: PublicImage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,7 @@ class PublicServiceCatalogDocument:
     is_master: bool
     breadcrumbs: tuple[PublicServiceLink, ...]
     sections: tuple[PublicServiceSection, ...]
+    related_works: tuple[PublicHomeWork, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +148,12 @@ class PublicServicePriceRow:
 
 
 @dataclass(frozen=True, slots=True)
+class PublicServiceBeforeAfter:
+    image: PublicImage
+    caption: str
+
+
+@dataclass(frozen=True, slots=True)
 class PublicServiceContentDocument:
     page_id: uuid.UUID
     primary_target: str
@@ -159,6 +168,9 @@ class PublicServiceContentDocument:
     works: tuple[PublicImage, ...]
     price_columns: tuple[str, ...]
     price_rows: tuple[PublicServicePriceRow, ...]
+    related_works: tuple[PublicHomeWork, ...] = ()
+    before_after: tuple[PublicServiceBeforeAfter, ...] = ()
+    category_navigation: PublicServiceSection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +210,7 @@ class PublicArticleCard:
     label: str
     target: str
     category: str
-    image: PublicImage
+    image: PublicImage | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +233,7 @@ class PublicArticleDocument:
     intro: str
     body: str
     breadcrumbs: tuple[PublicServiceLink, ...]
-    hero: PublicImage
+    hero: PublicImage | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +301,7 @@ class PublicHomeComparison:
 class PublicHomeStep:
     title: str
     body: str
-    image: PublicImage
+    image: PublicImage | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +344,7 @@ class PublicHomeDocument:
     seo: PublicSeo
     lead: str
     about: str
+    contact_text: str
     hero: PublicImage
     advantages: tuple[str, ...]
     comparisons: tuple[PublicHomeComparison, ...]
@@ -343,6 +356,7 @@ class PublicHomeDocument:
     reviews_heading: str
     reviews_target: str
     reviews_label: str
+    review_previews: tuple[PublicReviewCard, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +367,7 @@ class PublicHomeLegacyDocument:
     seo: PublicSeo
     lead: str
     about: str
+    contact_text: str
 
 
 _LEGACY_PLAIN_KINDS = {
@@ -665,9 +680,9 @@ def _capture_home_work_gallery(
         or not album.page.is_published
         or album.page.parent is None
         or album.page.parent.kind != PageKind.GALLERY_CATALOG
-        or not album.page.parent.is_published
     ):
         raise PublicReadError("UNAVAILABLE")
+    _typed_physical_chain(album.page)
     photos = tuple(
         GalleryPhoto.objects.filter(album_id=album.id).order_by("position", "id")[:65]
     )
@@ -752,17 +767,23 @@ def project_home(
         }
         profile = fields.get("home_profile")
         if profile is None:
-            if media_values:
+            if any(media_values.values()):
                 raise PublicReadError("UNAVAILABLE")
-            if _exact_generation() != current.public_structure_generation:
+            project_public_page_media(page_id=current.id, expected_media=media_values)
+            final_page = Page.objects.select_related("content").get(pk=current.id)
+            if (
+                not final_page.is_published
+                or final_page.content.generation != content.generation
+                or final_page.content.current_hash != content.current_hash
+                or _exact_generation() != current.public_structure_generation
+            ):
                 raise PublicReadError("UNAVAILABLE")
             return PublicHomeLegacyDocument(
                 **common,
                 lead=fields["lead"],
                 about=fields["about"],
+                contact_text=fields["contact_text"],
             )
-        if len(fields["process_steps"]) != 5:
-            raise PublicReadError("UNAVAILABLE")
         first_sources = _capture_home_sources(profile)
         projected_media = project_public_page_media(
             page_id=current.id,
@@ -779,9 +800,15 @@ def project_home(
             PublicHomeStep(
                 title=copy_row["title"],
                 body=copy_row["body"],
-                image=_public_image(files[media_row["asset_id"]], media_row["alt"]),
+                image=(
+                    _public_image(
+                        files[profile["steps"][position]["asset_id"]],
+                        profile["steps"][position]["alt"],
+                    )
+                    if position < len(profile["steps"]) else None
+                ),
             )
-            for copy_row, media_row in zip(fields["process_steps"], profile["steps"], strict=True)
+            for position, copy_row in enumerate(fields["process_steps"])
         )
         services = tuple(
             PublicHomeService(
@@ -836,6 +863,21 @@ def project_home(
                 )
             )
         works = tuple(works_list)
+        try:
+            reviews_page = resolve_public_target(profile["reviews"]["url"])
+        except PublicReadError as exc:
+            if exc.code != "NOT_FOUND":
+                raise
+            reviews_page = PublicBlank()
+        review_previews = ()
+        if not isinstance(reviews_page, PublicBlank):
+            if not isinstance(reviews_page, PublicPage) or reviews_page.kind != PageKind.REVIEWS:
+                raise PublicReadError("UNAVAILABLE")
+            reviews_document = project_reviews(reviews_page)
+            if not isinstance(reviews_document, PublicBlank):
+                if not isinstance(reviews_document, PublicReviewsDocument) or len(reviews_document.cards) != 10:
+                    raise PublicReadError("UNAVAILABLE")
+                review_previews = reviews_document.cards[:3]
         for item, signature in work_gallery_signatures:
             cover = _public_image(files[item["asset_id"]], item["alt"])
             if _capture_home_work_gallery(item, sources, cover).signature != signature:
@@ -855,6 +897,7 @@ def project_home(
             **common,
             lead=fields["lead"],
             about=fields["about"],
+            contact_text=fields["contact_text"],
             hero=hero,
             advantages=tuple(profile["advantages"]),
             comparisons=tuple(
@@ -873,6 +916,7 @@ def project_home(
             reviews_heading=profile["reviews"]["heading"],
             reviews_target=profile["reviews"]["url"],
             reviews_label=profile["reviews"]["label"],
+            review_previews=review_previews,
         )
     except PublicReadError:
         raise
@@ -914,14 +958,7 @@ def project_legacy_plain(
         if not current.is_published:
             return PublicBlank()
         is_news_article = current.kind == PageKind.LEGACY_NEWS_ARTICLE
-        if is_news_article:
-            if (
-                current.parent is None
-                or current.parent.kind != PageKind.LEGACY_NEWS_CATALOG
-                or not current.parent.is_published
-            ):
-                raise PublicReadError("UNAVAILABLE")
-        elif current.parent_id is not None:
+        if not is_news_article and current.parent_id is not None:
             raise PublicReadError("UNAVAILABLE")
 
         content = current.content
@@ -949,20 +986,27 @@ def project_legacy_plain(
             raise PublicReadError("UNAVAILABLE")
         _validate_route(requested[0])
 
-        found_path = _navigation_path(project_public_navigation(), current.id)
-        expected_depth = 2 if is_news_article else 1
-        if found_path is None or len(found_path) != expected_depth:
+        navigation = project_public_navigation()
+        found_path = (
+            _typed_navigation_path(current, navigation)
+            if is_news_article else _navigation_path(navigation, current.id)
+        )
+        if found_path is None or (not is_news_article and len(found_path) != 1):
             raise PublicReadError("UNAVAILABLE")
         item = found_path[-1]
         if item.primary_target != primary.target or (
             item.children and current.kind != PageKind.LEGACY_NEWS_CATALOG
         ):
             raise PublicReadError("UNAVAILABLE")
-        if is_news_article and (
-            found_path[0].page_id != current.parent_id
-            or found_path[0].primary_target != "/news/"
-        ):
-            raise PublicReadError("UNAVAILABLE")
+        if is_news_article:
+            parent_routes = list(Route.objects.select_related("page")
+                                 .filter(page_id=current.parent_id).order_by("id"))
+            parent_primary = _primary_route(parent_routes)
+            if parent_primary.target != "/news/" or (
+                current.parent.is_published
+                and found_path[0].primary_target != parent_primary.target
+            ):
+                raise PublicReadError("UNAVAILABLE")
 
         if current.kind == PageKind.LEGACY_NEWS_CATALOG:
             children = list(Page.objects.filter(parent=current).order_by("position", "id")[:4])
@@ -1388,15 +1432,6 @@ def project_articles(
             raise PublicReadError("UNAVAILABLE")
         if not current.is_published:
             return PublicBlank()
-        if current.kind == PageKind.ARTICLES_CATALOG:
-            if current.parent_id is not None:
-                raise PublicReadError("UNAVAILABLE")
-        elif (
-            current.parent is None
-            or current.parent.kind != PageKind.ARTICLES_CATALOG
-            or not current.parent.is_published
-        ):
-            raise PublicReadError("UNAVAILABLE")
 
         content = current.content
         if canonical_payload_hash(content.current_payload) != content.current_hash:
@@ -1410,7 +1445,7 @@ def project_articles(
             if any(projected_media.values()):
                 raise PublicReadError("UNAVAILABLE")
         elif (
-            len(projected_media.get("hero", ())) != 1
+            len(projected_media.get("hero", ())) > 1
             or projected_media.get("body")
             or projected_media.get("works")
         ):
@@ -1433,20 +1468,13 @@ def project_articles(
             raise PublicReadError("UNAVAILABLE")
         _validate_route(requested[0])
 
-        found_path = _navigation_path(project_public_navigation(), current.id)
-        expected_depth = 1 if current.kind == PageKind.ARTICLES_CATALOG else 2
-        if found_path is None or len(found_path) != expected_depth:
-            raise PublicReadError("UNAVAILABLE")
+        found_path = _typed_navigation_path(current, project_public_navigation())
         item = found_path[-1]
         if item.primary_target != primary.target:
             raise PublicReadError("UNAVAILABLE")
         if current.kind == PageKind.ARTICLES_CATALOG and any(
             child.children for child in item.children
         ):
-            raise PublicReadError("UNAVAILABLE")
-        if current.kind == PageKind.ARTICLES_CATALOG and tuple(
-            child.primary_target for child in item.children
-        ) != tuple(_ARTICLE_CATEGORIES):
             raise PublicReadError("UNAVAILABLE")
 
         fields = content.current_payload["fields"]
@@ -1485,14 +1513,13 @@ def project_articles(
             cards: list[PublicArticleCard] = []
             for child in item.children:
                 article = child_pages.get(child.page_id)
-                category = _ARTICLE_CATEGORIES.get(child.primary_target)
+                category = _ARTICLE_CATEGORIES.get(child.primary_target, "")
                 if (
                     article is None
                     or article.kind != PageKind.ARTICLE
                     or article.parent_id != current.id
                     or not article.is_published
                     or article.name != child.name
-                    or category is None
                 ):
                     raise PublicReadError("UNAVAILABLE")
                 article_content = article.content
@@ -1505,7 +1532,7 @@ def project_articles(
                 )
                 hero_files = article_projection.get("hero", ())
                 if (
-                    len(hero_files) != 1
+                    len(hero_files) > 1
                     or article_projection.get("body")
                     or article_projection.get("works")
                 ):
@@ -1515,7 +1542,7 @@ def project_articles(
                         label=child.name,
                         target=child.primary_target,
                         category=category,
-                        image=_public_image(hero_files[0], child.name),
+                        image=_public_image(hero_files[0], child.name) if hero_files else None,
                     )
                 )
             refreshed_content = {
@@ -1542,7 +1569,10 @@ def project_articles(
         return PublicArticleDocument(
             **common,
             body=fields["body"],
-            hero=_public_image(projected_media["hero"][0], fields["heading"]["h1"]),
+            hero=(
+                _public_image(projected_media["hero"][0], fields["heading"]["h1"])
+                if projected_media.get("hero") else None
+            ),
         )
     except PublicReadError:
         raise
@@ -1557,6 +1587,230 @@ def project_articles(
         ValidationError,
     ):
         raise PublicReadError("UNAVAILABLE") from None
+
+
+def _service_catalog_intro(intro: str, *, internal_prefix: str | None = None) -> str:
+    """Omit only imported service-navigation groups, retaining other rich text."""
+    group = re.compile(
+        r'<h2><a href="(?P<prefix>/services/[^/"<>?#\s]+/)"><strong>[^<>]+</strong></a></h2>'
+        r'\s*<ul>(?P<items>(?:\s*<li><a href="[^"<>]+"><strong>[^<>]+</strong></a></li>)+\s*)</ul>'
+    )
+
+    def omit_navigation(match: re.Match) -> str:
+        prefix = match.group("prefix")
+        targets = re.findall(r'href="([^"<>]+)"', match.group("items"))
+        if not _target_is_valid(prefix) or any(
+            not _target_is_valid(target)
+            or not target.startswith(prefix)
+            or target == prefix
+            or urlsplit(target).path != target
+            for target in targets
+        ):
+            return match.group(0)
+        return ""
+
+    rendered = group.sub(omit_navigation, intro)
+    if internal_prefix is not None:
+        line_offsets = [0, *(match.end() for match in re.finditer("\n", rendered))]
+
+        class TopLevelLists(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=False)
+                self.depth = 0
+                self.starts: set[int] = set()
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "ul" and self.depth == 0:
+                    line, column = self.getpos()
+                    self.starts.add(line_offsets[line - 1] + column)
+                if tag != "br":
+                    self.depth += 1
+
+            def handle_endtag(self, tag):
+                if tag != "br":
+                    self.depth -= 1
+
+        parser = TopLevelLists()
+        parser.feed(rendered)
+        parser.close()
+        flat_group = re.compile(
+            r'<ul>(?P<items>(?:\s*<li><a href="[^"<>]+"><strong>[^<>]+</strong></a></li>)+\s*)</ul>'
+        )
+
+        def omit_flat_navigation(match: re.Match) -> str:
+            if match.start() not in parser.starts:
+                return match.group(0)
+            targets = re.findall(r'href="([^"<>]+)"', match.group("items"))
+            if (
+                not _target_is_valid(internal_prefix)
+                or not internal_prefix.startswith("/services/")
+                or not internal_prefix.endswith("/")
+                or urlsplit(internal_prefix).path != internal_prefix
+                or any(
+                    not _target_is_valid(target)
+                    or not target.startswith(internal_prefix)
+                    or target == internal_prefix
+                    or urlsplit(target).path != target
+                    for target in targets
+                )
+            ):
+                return match.group(0)
+            return ""
+
+        rendered = flat_group.sub(omit_flat_navigation, rendered)
+    return rendered if rendered.strip() else ""
+
+
+def _optional_service_home_snapshot() -> tuple[tuple, PageContent | None]:
+    """Capture the optional canonical cover source, including no-cover states."""
+    settings = tuple(
+        SiteSettings.objects.filter(singleton_key=True)
+        .values_list("id", "structure_generation", "settings_generation")[:2]
+    )
+    if (
+        len(settings) != 1
+        or type(settings[0][1]) is not int
+        or settings[0][1] < 1
+        or type(settings[0][2]) is not int
+        or settings[0][2] < 1
+    ):
+        raise PublicReadError("UNAVAILABLE")
+    route = Route.objects.select_related("page").filter(target="/").first()
+    if route is None:
+        return (settings, (), None, None), None
+    _validate_route(route)
+    current = route.page
+    routes = list(Route.objects.select_related("page").filter(page_id=current.id).order_by("id"))
+    primary = _primary_route(routes)
+    route_facts = tuple((item.id, item.page_id, item.target, item.mode, item.outcome) for item in routes)
+    content = PageContent.objects.filter(page_id=current.id).first()
+    content_fact = (
+        (content.pk, content.generation, content.current_hash, copy.deepcopy(content.current_payload))
+        if content is not None else None
+    )
+    signature = (
+        settings,
+        route_facts,
+        (current.id, current.kind, current.parent_id, current.is_published),
+        content_fact,
+    )
+    if (
+        route.mode != RouteMode.PRIMARY
+        or primary.target != "/"
+        or current.kind != PageKind.HOME
+        or not current.is_published
+    ):
+        return signature, None
+    if current.parent_id is not None or content is None:
+        raise PublicReadError("UNAVAILABLE")
+    return signature, content
+
+
+def _service_catalog_home_snapshot() -> tuple[tuple, PageContent | None]:
+    """The cover dependency, separate from the optional related-work section."""
+    return _optional_service_home_snapshot()
+
+
+def _service_related_works() -> tuple[PublicHomeWork, ...]:
+    """Reuse only HOME work bindings and prove the complete optional snapshot."""
+    first_home, content = _optional_service_home_snapshot()
+    works: list[PublicHomeWork] = []
+    if content is not None:
+        if canonical_payload_hash(content.current_payload) != content.current_hash:
+            raise PublicReadError("UNAVAILABLE")
+        media = validate_payload(content.current_payload, PageKind.HOME)
+        projected = project_public_page_media(page_id=content.page_id, expected_media=media)
+        profile = content.current_payload["fields"].get("home_profile")
+        if profile is None:
+            if any(media.values()):
+                raise PublicReadError("UNAVAILABLE")
+        elif profile["works"]:
+            work_profile = {"services": [], "prices": [], "works": profile["works"]}
+            first_sources = _capture_home_sources(work_profile)
+            sources = {fact.page_id: fact for fact in first_sources}
+            # Existing API proves all current HOME usages; only selected work
+            # sources are projected, without its services/prices/reviews readers.
+            files = {str(file.asset_id): file for values in projected.values() for file in values}
+            galleries: list[tuple[dict, PublicImage, tuple]] = []
+            for item in profile["works"]:
+                if not _home_visible(item, sources):
+                    continue
+                cover = _public_image(files[item["asset_id"]], item["alt"])
+                gallery = _capture_home_work_gallery(item, sources, cover)
+                galleries.append((item, cover, gallery.signature))
+                works.append(PublicHomeWork(
+                    label=item["label"],
+                    photo_count_text=item["photo_count_text"],
+                    target=item["url"],
+                    image=cover,
+                    photos=gallery.photos,
+                ))
+            for item, cover, signature in galleries:
+                if _capture_home_work_gallery(item, sources, cover).signature != signature:
+                    raise PublicReadError("UNAVAILABLE")
+            if _capture_home_sources(work_profile) != first_sources:
+                raise PublicReadError("UNAVAILABLE")
+        if project_public_page_media(page_id=content.page_id, expected_media=media) != projected:
+            raise PublicReadError("UNAVAILABLE")
+    final_home, _ = _optional_service_home_snapshot()
+    if first_home != final_home:
+        raise PublicReadError("UNAVAILABLE")
+    return tuple(works)
+
+
+def _service_before_after(
+    primary_target: str, files: tuple[PublicPageMediaFile, ...],
+) -> tuple[PublicServiceBeforeAfter, ...]:
+    if primary_target != "/services/kuzovnoj-remont/remont-kuzova":
+        return ()
+    approved = (
+        ("a316c25c-7bda-54ce-8bdc-03fab360a37a",
+         "Синяя боковая дверь и задняя часть кузова до и после устранения вмятин",
+         "Восстановление двери и задней боковины"),
+        ("ad7e0feb-0144-539d-86a7-4830ee276a2c",
+         "Серебристое переднее крыло автомобиля до и после кузовного ремонта",
+         "Восстановление переднего крыла"),
+    )
+    if tuple(str(file.asset_id) for file in files[:2]) != tuple(row[0] for row in approved):
+        return ()
+    return tuple(
+        PublicServiceBeforeAfter(image=_public_image(file, row[1]), caption=row[2])
+        for file, row in zip(files[:2], approved)
+    )
+
+
+def _service_catalog_covers(
+    content: PageContent | None,
+    sections: tuple[PublicNavigationItem, ...],
+) -> dict[uuid.UUID, PublicImage]:
+    if content is None:
+        return {}
+    if canonical_payload_hash(content.current_payload) != content.current_hash:
+        raise PublicReadError("UNAVAILABLE")
+    media = validate_payload(content.current_payload, PageKind.HOME)
+    projected = project_public_page_media(page_id=content.page_id, expected_media=media)
+    profile = content.current_payload["fields"].get("home_profile")
+    if profile is None:
+        if any(media.values()):
+            raise PublicReadError("UNAVAILABLE")
+        return {}
+    files = {str(file.asset_id): file for values in projected.values() for file in values}
+    covers: dict[uuid.UUID, PublicImage] = {}
+    for section in sections:
+        candidates = [
+            item for item in profile["services"]
+            if (
+                item["source_page_id"] == str(section.page_id)
+                if item["source_page_id"] is not None
+                else item["url"] == section.primary_target
+            )
+        ]
+        if len(candidates) > 1:
+            raise PublicReadError("UNAVAILABLE")
+        if candidates:
+            item = candidates[0]
+            covers[section.page_id] = _public_image(files[item["asset_id"]], item["alt"])
+    return covers
 
 
 def project_service_catalog(
@@ -1582,22 +1836,21 @@ def project_service_catalog(
             raise PublicReadError("UNAVAILABLE")
         if not current.is_published:
             return PublicBlank()
-        if current.kind == PageKind.SERVICES_MASTER_CATALOG:
-            if current.parent_id is not None:
-                raise PublicReadError("UNAVAILABLE")
-        elif (
-            current.parent is None
-            or current.parent.kind != PageKind.SERVICES_MASTER_CATALOG
-            or not current.parent.is_published
-        ):
-            raise PublicReadError("UNAVAILABLE")
 
+        catalog_settings = tuple(
+            SiteSettings.objects.filter(singleton_key=True)
+            .values_list("id", "structure_generation", "settings_generation")[:2]
+        )
         content = current.content
         if canonical_payload_hash(content.current_payload) != content.current_hash:
             raise PublicReadError("UNAVAILABLE")
         media = validate_payload(content.current_payload, current.kind)
         projected_media = project_public_page_media(page_id=current.id, expected_media=media)
-        if any(projected_media.values()):
+        hero_files = projected_media.get("hero", ())
+        if (
+            len(hero_files) > 1
+            or (current.kind == PageKind.SERVICES_MASTER_CATALOG and any(projected_media.values()))
+        ):
             raise PublicReadError("UNAVAILABLE")
 
         routes = list(
@@ -1617,18 +1870,21 @@ def project_service_catalog(
             raise PublicReadError("UNAVAILABLE")
         _validate_route(requested[0])
 
-        found_path = _navigation_path(project_public_navigation(), current.id)
-        if found_path is None or len(found_path) not in {1, 2}:
-            raise PublicReadError("UNAVAILABLE")
-        if current.kind == PageKind.SERVICES_MASTER_CATALOG and len(found_path) != 1:
-            raise PublicReadError("UNAVAILABLE")
-        if current.kind == PageKind.SERVICE_CATALOG and len(found_path) != 2:
-            raise PublicReadError("UNAVAILABLE")
+        found_path = _typed_navigation_path(current, project_public_navigation())
         item = found_path[-1]
         if item.primary_target != primary.target:
             raise PublicReadError("UNAVAILABLE")
 
+        needs_home_cover = (
+            current.kind == PageKind.SERVICES_MASTER_CATALOG
+            or (bool(item.children) and not hero_files)
+        )
+        if needs_home_cover:
+            home_snapshot, home_content = _service_catalog_home_snapshot()
+        home_covers = {}
         if current.kind == PageKind.SERVICES_MASTER_CATALOG:
+            covers = _service_catalog_covers(home_content, item.children)
+            home_covers = covers
             sections = tuple(
                 PublicServiceSection(
                     label=section.name,
@@ -1637,11 +1893,18 @@ def project_service_catalog(
                         PublicServiceLink(child.name, child.primary_target)
                         for child in section.children
                     ),
+                    image=covers.get(section.page_id),
                 )
                 for section in item.children
             )
             breadcrumbs = (PublicServiceLink(item.name, item.primary_target),)
         else:
+            cover = None
+            if hero_files:
+                cover = _public_image(hero_files[0], content.current_payload["fields"]["heading"]["h1"])
+            elif needs_home_cover:
+                home_covers = _service_catalog_covers(home_content, (item,))
+                cover = home_covers.get(item.page_id)
             sections = (
                 PublicServiceSection(
                     label=item.name,
@@ -1650,6 +1913,7 @@ def project_service_catalog(
                         PublicServiceLink(child.name, child.primary_target)
                         for child in item.children
                     ),
+                    image=cover,
                 ),
             )
             breadcrumbs = tuple(
@@ -1657,7 +1921,43 @@ def project_service_catalog(
                 for ancestor in found_path
             )
 
-        if _exact_generation() != current.public_structure_generation:
+        related_works = (
+            _service_related_works()
+            if current.kind == PageKind.SERVICE_CATALOG else ()
+        )
+        if needs_home_cover:
+            cover_sections = item.children if current.kind == PageKind.SERVICES_MASTER_CATALOG else (item,)
+            if _service_catalog_covers(home_content, cover_sections) != home_covers:
+                raise PublicReadError("UNAVAILABLE")
+            final_home_snapshot, _ = _service_catalog_home_snapshot()
+            if home_snapshot != final_home_snapshot:
+                raise PublicReadError("UNAVAILABLE")
+        if project_public_page_media(page_id=current.id, expected_media=media) != projected_media:
+            raise PublicReadError("UNAVAILABLE")
+        final_page = (
+            Page.objects.select_related("content")
+            .annotate(**_settings_annotations()).get(pk=current.id)
+        )
+        final_routes = tuple(
+            Route.objects.filter(page_id=current.id).order_by("id")
+            .values_list("id", "page_id", "target", "mode", "outcome")
+        )
+        if (
+            final_page.kind != current.kind
+            or final_page.parent_id != current.parent_id
+            or final_page.is_published != current.is_published
+            or final_page.content.generation != content.generation
+            or final_page.content.current_hash != content.current_hash
+            or canonical_payload_hash(final_page.content.current_payload) != content.current_hash
+            or final_page.public_settings_count != 1
+            or final_page.public_structure_generation != current.public_structure_generation
+            or final_routes != tuple((route.id, route.page_id, route.target, route.mode, route.outcome) for route in routes)
+            or tuple(
+                SiteSettings.objects.filter(singleton_key=True)
+                .values_list("id", "structure_generation", "settings_generation")[:2]
+            ) != catalog_settings
+            or _exact_generation() != current.public_structure_generation
+        ):
             raise PublicReadError("UNAVAILABLE")
         fields = content.current_payload["fields"]
         seo_fields = fields["seo"]
@@ -1670,10 +1970,14 @@ def project_service_catalog(
                 description=seo_fields["description"],
                 allow_index=seo_fields["allow_index"],
             ),
-            intro=fields["intro"],
+            intro=_service_catalog_intro(
+                fields["intro"],
+                internal_prefix=primary.target if current.kind == PageKind.SERVICE_CATALOG else None,
+            ),
             is_master=current.kind == PageKind.SERVICES_MASTER_CATALOG,
             breadcrumbs=breadcrumbs,
             sections=sections,
+            related_works=related_works,
         )
     except PublicReadError:
         raise
@@ -1682,6 +1986,7 @@ def project_service_catalog(
         DatabaseError,
         KeyError,
         MediaUsageError,
+        Page.DoesNotExist,
         PageContent.DoesNotExist,
         TypeError,
         ValueError,
@@ -1726,6 +2031,54 @@ def _service_amount(amount: str, from_amount: bool) -> str:
     return ("от " if from_amount else "") + grouped + (dot + fraction if dot else "") + " ₽"
 
 
+def _typed_physical_chain(current: Page) -> tuple[Page, ...]:
+    """Validate the bounded physical ancestry independently of visibility."""
+    parents = {
+        PageKind.ARTICLES_CATALOG: {None},
+        PageKind.ARTICLE: {PageKind.ARTICLES_CATALOG},
+        PageKind.GALLERY_CATALOG: {None},
+        PageKind.GALLERY_ALBUM: {PageKind.GALLERY_CATALOG},
+        PageKind.LEGACY_NEWS_CATALOG: {None},
+        PageKind.LEGACY_NEWS_ARTICLE: {PageKind.LEGACY_NEWS_CATALOG},
+        PageKind.SERVICES_MASTER_CATALOG: {None},
+        PageKind.SERVICE_CATALOG: {PageKind.SERVICES_MASTER_CATALOG},
+        PageKind.SERVICE_SECTION_OVERVIEW: {PageKind.SERVICES_MASTER_CATALOG},
+        PageKind.SERVICE_DETAIL: {
+            PageKind.SERVICES_MASTER_CATALOG, PageKind.SERVICE_CATALOG,
+            PageKind.SERVICE_SECTION_OVERVIEW,
+        },
+    }
+    physical: list[Page] = []
+    seen: set[uuid.UUID] = set()
+    node: Page | None = current
+    while node is not None:
+        if node.id in seen or len(physical) >= _PAGE_CAP or node.kind not in parents:
+            raise PublicReadError("UNAVAILABLE")
+        seen.add(node.id)
+        try:
+            parent = node.parent
+        except Page.DoesNotExist:
+            raise PublicReadError("UNAVAILABLE") from None
+        if (parent.kind if parent is not None else None) not in parents[node.kind]:
+            raise PublicReadError("UNAVAILABLE")
+        physical.append(node)
+        node = parent
+    return tuple(reversed(physical))
+
+
+def _typed_navigation_path(
+    current: Page,
+    navigation: tuple[PublicNavigationItem, ...],
+) -> tuple[PublicNavigationItem, ...]:
+    """Match transparent hidden ancestry to the coherent public navigation."""
+    physical = _typed_physical_chain(current)
+    visible = tuple((node.id, node.name) for node in physical if node.is_published)
+    found = _navigation_path(navigation, current.id)
+    if found is None or tuple((item.page_id, item.name) for item in found) != visible:
+        raise PublicReadError("UNAVAILABLE")
+    return found
+
+
 def project_service_content(
     page: PublicPage,
 ) -> PublicBlank | PublicServiceContentDocument:
@@ -1749,28 +2102,15 @@ def project_service_content(
             raise PublicReadError("UNAVAILABLE")
         if not current.is_published:
             return PublicBlank()
-        if current.parent is None or not current.parent.is_published:
-            raise PublicReadError("UNAVAILABLE")
-        if (
-            current.kind == PageKind.SERVICE_SECTION_OVERVIEW
-            and current.parent.kind != PageKind.SERVICES_MASTER_CATALOG
-        ):
-            raise PublicReadError("UNAVAILABLE")
-        if (
-            current.kind == PageKind.SERVICE_DETAIL
-            and current.parent.kind
-            not in {
-                PageKind.SERVICES_MASTER_CATALOG,
-                PageKind.SERVICE_CATALOG,
-                PageKind.SERVICE_SECTION_OVERVIEW,
-            }
-        ):
-            raise PublicReadError("UNAVAILABLE")
 
         content = current.content
         if canonical_payload_hash(content.current_payload) != content.current_hash:
             raise PublicReadError("UNAVAILABLE")
         media = validate_payload(content.current_payload, current.kind)
+        service_settings = tuple(
+            SiteSettings.objects.filter(singleton_key=True)
+            .values_list("id", "structure_generation", "settings_generation")[:2]
+        )
         projected_media = project_public_page_media(page_id=current.id, expected_media=media)
         hero_files = projected_media["hero"]
         if len(hero_files) > 1:
@@ -1793,13 +2133,7 @@ def project_service_content(
             raise PublicReadError("UNAVAILABLE")
         _validate_route(requested[0])
 
-        found_path = _navigation_path(project_public_navigation(), current.id)
-        if found_path is None:
-            raise PublicReadError("UNAVAILABLE")
-        if current.kind == PageKind.SERVICE_SECTION_OVERVIEW and len(found_path) != 2:
-            raise PublicReadError("UNAVAILABLE")
-        if current.kind == PageKind.SERVICE_DETAIL and len(found_path) not in {2, 3}:
-            raise PublicReadError("UNAVAILABLE")
+        found_path = _typed_navigation_path(current, project_public_navigation())
         if found_path[-1].primary_target != primary.target:
             raise PublicReadError("UNAVAILABLE")
 
@@ -1826,10 +2160,59 @@ def project_service_content(
                 built_rows.append(PublicServicePriceRow(row["label"], tuple(values)))
             price_rows = tuple(built_rows)
 
+        related_works = _service_related_works() if not projected_media["works"] else ()
+        if project_public_page_media(page_id=current.id, expected_media=media) != projected_media:
+            raise PublicReadError("UNAVAILABLE")
+        final_page = (
+            Page.objects.select_related("content")
+            .annotate(**_settings_annotations()).get(pk=current.id)
+        )
+        final_routes = tuple(
+            Route.objects.filter(page_id=current.id).order_by("id")
+            .values_list("id", "page_id", "target", "mode", "outcome")
+        )
+        if (
+            final_page.kind != current.kind
+            or final_page.name != current.name
+            or final_page.parent_id != current.parent_id
+            or final_page.is_published != current.is_published
+            or final_page.content.generation != content.generation
+            or final_page.content.current_hash != content.current_hash
+            or canonical_payload_hash(final_page.content.current_payload) != content.current_hash
+            or final_page.public_settings_count != 1
+            or final_page.public_structure_generation != current.public_structure_generation
+            or final_routes != tuple((route.id, route.page_id, route.target, route.mode, route.outcome) for route in routes)
+            or tuple(
+                SiteSettings.objects.filter(singleton_key=True)
+                .values_list("id", "structure_generation", "settings_generation")[:2]
+            ) != service_settings
+        ):
+            raise PublicReadError("UNAVAILABLE")
         if _exact_generation() != current.public_structure_generation:
             raise PublicReadError("UNAVAILABLE")
         seo_fields = fields["seo"]
         h1 = fields["heading"]["h1"]
+        hero = _public_image(hero_files[0], h1) if hero_files else None
+        if current.kind == PageKind.SERVICE_SECTION_OVERVIEW or len(found_path) > 1:
+            category = found_path[-1] if current.kind == PageKind.SERVICE_SECTION_OVERVIEW else found_path[-2]
+            category_navigation = PublicServiceSection(
+                label=category.name,
+                target=category.primary_target,
+                items=tuple(
+                    PublicServiceLink(child.name, child.primary_target)
+                    for child in category.children
+                ),
+                image=hero,
+            )
+        else:
+            # Hidden ancestors are transparent. Never expose their targets or
+            # borrow unrelated public roots when no visible category remains.
+            category_navigation = PublicServiceSection(
+                label="Услуги",
+                target="",
+                items=(PublicServiceLink(found_path[-1].name, primary.target),),
+                image=hero,
+            )
         return PublicServiceContentDocument(
             page_id=current.id,
             primary_target=primary.target,
@@ -1853,7 +2236,7 @@ def project_service_content(
                 if current.kind == PageKind.SERVICE_SECTION_OVERVIEW
                 else ()
             ),
-            hero=_public_image(hero_files[0], h1) if hero_files else None,
+            hero=hero,
             body_images=tuple(
                 _public_image(file, h1) for file in projected_media.get("body", ())
             ),
@@ -1863,6 +2246,9 @@ def project_service_content(
             ),
             price_columns=price_columns,
             price_rows=price_rows,
+            related_works=related_works,
+            before_after=_service_before_after(primary.target, projected_media.get("body", ())),
+            category_navigation=category_navigation,
         )
     except PublicReadError:
         raise
@@ -1871,6 +2257,7 @@ def project_service_content(
         DatabaseError,
         KeyError,
         MediaUsageError,
+        Page.DoesNotExist,
         PageContent.DoesNotExist,
         TypeError,
         ValueError,
@@ -2033,11 +2420,8 @@ def project_gallery(
                 is_second_page=is_second_page,
             )
 
-        if (
-            current.parent is None
-            or not current.parent.is_published
-            or current.parent.kind != PageKind.GALLERY_CATALOG
-        ):
+        found_path = _typed_navigation_path(current, project_public_navigation())
+        if found_path[-1].primary_target != primary.target:
             raise PublicReadError("UNAVAILABLE")
         try:
             album = GalleryAlbum.objects.get(page_id=current.id)
@@ -2058,6 +2442,8 @@ def project_gallery(
             .order_by("id")
         )
         parent_primary = _primary_route(parent_routes)
+        if current.parent.is_published and found_path[0].primary_target != parent_primary.target:
+            raise PublicReadError("UNAVAILABLE")
         if _exact_generation() != initial_generation:
             raise PublicReadError("UNAVAILABLE")
         return PublicGalleryAlbumDocument(
@@ -2066,9 +2452,9 @@ def project_gallery(
             h1=fields["heading"]["h1"],
             seo=_gallery_seo(fields),
             intro=fields["intro"],
-            breadcrumbs=(
-                PublicServiceLink(current.parent.name, parent_primary.target),
-                PublicServiceLink(current.name, primary.target),
+            breadcrumbs=tuple(
+                PublicServiceLink(ancestor.name, ancestor.primary_target)
+                for ancestor in found_path
             ),
             photos=tuple(
                 _public_image(files[photo.asset_id], photo.alt)
@@ -2144,6 +2530,31 @@ def resolve_public_target(target: str) -> PublicBlank | PublicPage | PublicRedir
         raise
     except (DatabaseError, TypeError, ValueError, ValidationError):
         raise PublicReadError("UNAVAILABLE") from None
+
+
+def project_public_document(page: PublicPage):
+    """Project a public candidate without HTTP, rendering or filesystem access."""
+    if not isinstance(page, PublicPage):
+        raise PublicReadError("UNAVAILABLE")
+    if page.kind == PageKind.HOME:
+        return project_home(page)
+    if page.kind == PageKind.ACTIONS:
+        return project_actions(page)
+    if page.kind == PageKind.REVIEWS:
+        return project_reviews(page)
+    if page.kind == PageKind.CONTACTS:
+        return project_contacts(page)
+    if page.kind in _SERVICE_CATALOG_KINDS:
+        return project_service_catalog(page)
+    if page.kind in _SERVICE_CONTENT_KINDS:
+        return project_service_content(page)
+    if page.kind in {PageKind.GALLERY_CATALOG, PageKind.GALLERY_ALBUM}:
+        return project_gallery(page)
+    if page.kind in _ARTICLE_KINDS:
+        return project_articles(page)
+    if page.kind in _LEGACY_PLAIN_KINDS:
+        return project_legacy_plain(page)
+    raise PublicReadError("UNAVAILABLE")
 
 
 def project_public_navigation() -> tuple[PublicNavigationItem, ...]:

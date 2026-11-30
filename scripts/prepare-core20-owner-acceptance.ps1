@@ -959,9 +959,9 @@ function Invoke-OwnerProjection([ValidateSet('probe','apply','verify','postverif
         }
         return [ordered]@{ probe = 'PASS' }
     }
-    $pattern = "^R7_OWNER_PROJECTION_$($toolMode.ToUpperInvariant())_OK assets=58 files=58 usages=58 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
+    $pattern = "^R7_OWNER_PROJECTION_$($toolMode.ToUpperInvariant())_OK assets=61 files=61 usages=60 site_logos=1 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
     $match = if ($result.Count -eq 1) { [regex]::Match([string]$result[0], $pattern) } else { $null }
-    if ($null -eq $match -or !$match.Success -or [int]$match.Groups['files'].Value -ne 323 -or [long]$match.Groups['bytes'].Value -ne 59198510) {
+    if ($null -eq $match -or !$match.Success -or [int]$match.Groups['files'].Value -ne 326 -or [long]$match.Groups['bytes'].Value -ne 59529195) {
         Fail-Core20 'CORE20_OWNER_PROJECTION_FAILED'
     }
     return [ordered]@{

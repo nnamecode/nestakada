@@ -10,6 +10,7 @@
   <link rel="icon" href="{% static 'pages/favicon.svg' %}" type="image/svg+xml">
   <link rel="stylesheet" href="{% static 'pages/public.css' %}">
   {% block extra_head %}{% endblock %}
+  <link rel="stylesheet" href="{% static 'pages/public_header_v2.css' %}?v=20261130-header-address-v3">
 </head>
 <body id="estakada-public-v4">
   <svg class="es-symbols" aria-hidden="true">
@@ -31,18 +32,21 @@
   </svg>
   <a class="es-skip" href="#es-main">К содержанию</a>
   <header class="es-header">
-    <a class="es-brand" href="/" aria-label="{{ shell.organization_name }} — главная"><img src="{{ shell.logo_url }}" alt="{{ shell.organization_name }}"{% if shell.logo_width %} width="{{ shell.logo_width }}" height="{{ shell.logo_height }}"{% endif %}></a>
-    <button class="es-menu-button" type="button" aria-expanded="false" aria-controls="es-nav"><span></span><span></span><span></span><b>Меню</b></button>
-    <nav id="es-nav" aria-label="Основное меню">{% for item in shell.menu %}<a href="{{ item.target }}">{{ item.label }}</a>{% endfor %}</nav>
-    <div class="es-header-contacts">
-      <div class="es-header-socials" aria-hidden="true">
-        <span><img src="{% static 'pages/social-telegram.svg' %}" alt=""></span>
-        <span><img src="{% static 'pages/social-max.svg' %}" alt=""></span>
-        <span><img src="{% static 'pages/social-instagram.svg' %}" alt=""></span>
+    <div class="es-header-top">
+      <a class="es-brand" href="/" aria-label="{{ shell.organization_name }} — главная"><img src="{{ shell.logo_url }}" alt="{{ shell.organization_name }}"{% if shell.logo_width %} width="{{ shell.logo_width }}" height="{{ shell.logo_height }}"{% endif %}></a>
+      <div class="es-header-contacts">
+        <div class="es-header-socials" aria-hidden="true">
+          <span><img src="{% static 'pages/social-telegram.svg' %}" alt=""></span>
+          <span><img src="{% static 'pages/social-max.svg' %}" alt=""></span>
+          <span><img src="{% static 'pages/social-instagram.svg' %}" alt=""></span>
+        </div>
+        <a class="es-header-award" href="https://yandex.ru/maps/org/57771430682/reviews/" target="_blank" rel="noopener noreferrer"><img src="{% static 'pages/yandex-good-place-badge.svg' %}" width="150" height="66" alt="Эстакада — Хорошее место на Яндекс Картах, рейтинг 5,0"></a>
+        <a class="es-header-address" href="{{ shell.map_url }}" rel="noopener noreferrer"><span>{{ shell.address }}</span></a>
+        <a class="es-header-phone" href="tel:{{ shell.phone_e164 }}"><strong>{{ shell.phone_display }}</strong><span>{{ shell.opening_hours }}</span></a>
       </div>
-      <a class="es-header-address" href="{{ shell.map_url }}" rel="noopener noreferrer"><b>Москва</b><span>Проспект 60-летия Октября, 15Б · Яндекс Карты ↗</span></a>
-      <a class="es-header-phone" href="tel:{{ shell.phone_e164 }}"><strong>{{ shell.phone_display }}</strong><span>{{ shell.opening_hours }}</span></a>
+      <button class="es-menu-button" type="button" aria-expanded="false" aria-controls="es-nav"><span></span><span></span><span></span><b>Меню</b></button>
     </div>
+    <nav id="es-nav" aria-label="Основное меню">{% for item in shell.menu %}<a href="{{ item.target }}"{% if item.is_current %} class="is-current" aria-current="{{ item.aria_current }}"{% endif %}>{{ item.label }}</a>{% endfor %}</nav>
   </header>
   <main id="es-main">{% block content %}{% endblock %}</main>
   <footer class="es-footer">

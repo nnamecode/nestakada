@@ -1,0 +1,75 @@
+/* D-1862/D-1864: category and sibling navigation on internal service pages. */
+#estakada-public-v4 .es-service-content--subcategories .es-content-page,
+#estakada-public-v4 .es-service-catalog--subcategories{width:100%;max-width:none;padding:30px clamp(20px,2vw,40px) 40px;background:#f2f2ee}
+#estakada-public-v4 .es-service-content--subcategories .es-content-breadcrumbs,
+#estakada-public-v4 .es-service-catalog--subcategories .es-breadcrumbs{margin:0;font-size:12px}
+#estakada-public-v4 .es-service-content--subcategories h1,
+#estakada-public-v4 .es-service-catalog--subcategories h1{margin:25px 0 26px;font:600 clamp(34px,3.6vw,58px)/1.13 Oswald,"Arial Narrow",Arial,sans-serif;letter-spacing:-.025em;text-transform:uppercase;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-subcategories{display:grid;grid-template-columns:47% minmax(0,1fr);width:100%;min-width:0}
+#estakada-public-v4 .es-service-subcategories-photo{position:relative;display:flex;align-items:flex-end;min-width:0;min-height:390px;padding:30px;color:#fff;background:#18201c;isolation:isolate}
+#estakada-public-v4 .es-service-subcategories-photo>img{position:absolute;inset:0;z-index:0;width:100%;height:100%;object-fit:cover;object-position:48% center}
+#estakada-public-v4 .es-service-subcategories-photo--image::after{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(0deg,rgba(9,16,12,.88),rgba(9,16,12,0) 80%);pointer-events:none}
+#estakada-public-v4 .es-service-subcategories-caption{position:relative;z-index:2;min-width:0;padding-top:180px}
+#estakada-public-v4 .es-service-subcategories-caption h2{margin:0;font:600 clamp(30px,2.7vw,44px)/1.12 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-subcategories-caption>span{display:block;margin-top:10px;color:#e1e6de;font:400 13px/1.5 Inter,"Segoe UI",Arial,sans-serif}
+#estakada-public-v4 .es-service-subcategories-panel{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:20px;min-width:0;padding:24px 28px;background:#fff}
+#estakada-public-v4 .es-service-subcategories-category,
+#estakada-public-v4 .es-service-subcategories-category-label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;margin:0;padding:12px;border-bottom:1px solid #d9ddd7;color:#171b18;font:600 24px/1.25 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;text-decoration:none;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-subcategories-category>span[aria-hidden="true"]{flex:none;color:var(--orange);font:400 20px/1 Inter,"Segoe UI",Arial,sans-serif}
+#estakada-public-v4 .es-service-subcategories-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:24px;width:100%;align-content:start}
+#estakada-public-v4 .es-service-subcategories-link{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:52px;padding:13px 0;border-bottom:1px solid #d9ddd7;color:#171b18;font:400 14px/1.45 Inter,"Segoe UI",Arial,sans-serif;text-decoration:none;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-subcategories-link>span[aria-hidden="true"]{flex:none;color:var(--orange);font-size:18px}
+#estakada-public-v4 .es-service-subcategories-link:hover,
+#estakada-public-v4 .es-service-subcategories-link:focus-visible,
+#estakada-public-v4 .es-service-subcategories-category:hover,
+#estakada-public-v4 .es-service-subcategories-category:focus-visible{background:#fff0e2}
+#estakada-public-v4 .es-service-subcategories-link.is-current,
+#estakada-public-v4 .es-service-subcategories-category.is-current{padding-inline:12px;border-color:var(--orange);color:#171b18;background:var(--orange);font-weight:700}
+#estakada-public-v4 .es-service-subcategories-link.is-current>span[aria-hidden="true"],
+#estakada-public-v4 .es-service-subcategories-category.is-current>span[aria-hidden="true"]{color:#171b18}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro{max-width:none;margin:36px 0 0;color:#171b18;font:400 15px/1.7 Inter,"Segoe UI",Arial,sans-serif;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content--subcategories .es-content-body{max-width:none;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro>p,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro>p{margin:0 0 18px}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro h2,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro h2{margin:26px 0 13px;font:600 32px/1.2 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro h3,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro h3{margin:26px 0 13px;font:600 26px/1.2 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro table,
+#estakada-public-v4 .es-service-content--subcategories .es-content-body table,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro table{display:block;width:100%;max-width:100%;overflow-x:auto;margin:0 0 26px;border-collapse:collapse;table-layout:auto;background:#fff;font-size:14px;line-height:1.5}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro th,
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro td,
+#estakada-public-v4 .es-service-content--subcategories .es-content-body th,
+#estakada-public-v4 .es-service-content--subcategories .es-content-body td,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro th,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro td{padding:14px 18px;border-bottom:1px solid #d9ddd7;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content--subcategories .es-content-intro thead,
+#estakada-public-v4 .es-service-content--subcategories .es-content-body thead,
+#estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro thead{border-top:3px solid var(--orange)}
+@media(max-width:1100px){
+  #estakada-public-v4 .es-service-subcategories-photo{min-height:420px;padding:26px}
+  #estakada-public-v4 .es-service-subcategories-panel{padding:20px}
+  #estakada-public-v4 .es-service-subcategories-links{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:19px}
+  #estakada-public-v4 .es-service-subcategories-link{font-size:13px}
+}
+@media(max-width:700px){
+  #estakada-public-v4 .es-service-content--subcategories .es-content-page,
+  #estakada-public-v4 .es-service-catalog--subcategories{padding:24px 15px 28px}
+  #estakada-public-v4 .es-service-content--subcategories h1,
+  #estakada-public-v4 .es-service-catalog--subcategories h1{margin:24px 0;font-size:36px}
+  #estakada-public-v4 .es-service-subcategories{grid-template-columns:1fr}
+  #estakada-public-v4 .es-service-subcategories-photo{min-height:300px;padding:25px 25px 48px}
+  #estakada-public-v4 .es-service-subcategories-caption{padding-top:120px}
+  #estakada-public-v4 .es-service-subcategories-caption h2{font-size:34px}
+  #estakada-public-v4 .es-service-subcategories-panel{position:relative;z-index:3;margin:-23px 10px 0;padding:7px 20px 22px;border-top:3px solid var(--orange)}
+  #estakada-public-v4 .es-service-subcategories-links{grid-template-columns:1fr}
+  #estakada-public-v4 .es-service-subcategories-link{min-height:51px;font-size:14px}
+  #estakada-public-v4 .es-service-content--subcategories .es-content-intro th,
+  #estakada-public-v4 .es-service-content--subcategories .es-content-intro td,
+  #estakada-public-v4 .es-service-content--subcategories .es-content-body th,
+  #estakada-public-v4 .es-service-content--subcategories .es-content-body td,
+  #estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro th,
+  #estakada-public-v4 .es-service-catalog--subcategories .es-catalog-intro td{padding:11px 12px}
+}

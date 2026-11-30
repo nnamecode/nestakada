@@ -622,11 +622,12 @@ def _publication_conflict(
     *,
     page_id: uuid.UUID,
     generation: int | None,
+    not_ready: bool = False,
 ) -> HttpResponse:
     return render(
         request,
         "pages/page_publication_conflict.html",
-        {"page_id": page_id, "generation": generation},
+        {"page_id": page_id, "generation": generation, "not_ready": not_ready},
         status=409,
     )
 
@@ -659,11 +660,12 @@ def _move_conflict(
     *,
     page_id: uuid.UUID,
     generation: int | None,
+    not_ready: bool = False,
 ) -> HttpResponse:
     return render(
         request,
         "pages/page_move_conflict.html",
-        {"page_id": page_id, "generation": generation},
+        {"page_id": page_id, "generation": generation, "not_ready": not_ready},
         status=409,
     )
 
@@ -819,9 +821,10 @@ def page_move_view(request: HttpRequest, page_id: uuid.UUID) -> HttpResponse:
             return HttpResponse("FORBIDDEN", status=403, content_type="text/plain")
         if exc.code == "PAGE_NOT_FOUND":
             return HttpResponse("PAGE_NOT_FOUND", status=404, content_type="text/plain")
-        if exc.code in {"STALE_STRUCTURE", "NO_CHANGE", "INVALID_PLACEMENT"}:
+        if exc.code in {"STALE_STRUCTURE", "NO_CHANGE", "INVALID_PLACEMENT", "MOVE_NOT_READY"}:
             return _move_conflict(
-                request, page_id=page_id, generation=exc.generation
+                request, page_id=page_id, generation=exc.generation,
+                not_ready=exc.code == "MOVE_NOT_READY",
             )
         if exc.code == "INVALID_BASIS":
             return HttpResponse("INVALID_PAGE_MOVE_INPUT", status=400, content_type="text/plain")
@@ -1334,11 +1337,12 @@ def page_publication_view(request: HttpRequest, page_id: uuid.UUID) -> HttpRespo
             return HttpResponse("FORBIDDEN", status=403, content_type="text/plain")
         if exc.code == "PAGE_NOT_FOUND":
             return HttpResponse("PAGE_NOT_FOUND", status=404, content_type="text/plain")
-        if exc.code in {"STALE_STRUCTURE", "NO_CHANGE"}:
+        if exc.code in {"STALE_STRUCTURE", "NO_CHANGE", "PUBLICATION_NOT_READY"}:
             return _publication_conflict(
                 request,
                 page_id=page_id,
                 generation=exc.generation,
+                not_ready=exc.code == "PUBLICATION_NOT_READY",
             )
         if exc.code in {"INVALID_BASIS", "INVALID_PUBLICATION"}:
             return HttpResponse("INVALID_PUBLICATION_INPUT", status=400, content_type="text/plain")

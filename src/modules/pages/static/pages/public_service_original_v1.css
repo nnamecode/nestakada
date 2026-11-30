@@ -1,0 +1,98 @@
+/* D-1863: original service body components; D-1861/D-1862 navigation retained. */
+#estakada-public-v4 .es-service-content .es-content-page{background:#fff}
+#estakada-public-v4 .es-service-content .es-content-body,
+#estakada-public-v4 .es-service-content .es-content-intro{max-width:none;font-size:15px;line-height:1.7;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content .es-content-body{margin-top:0}
+#estakada-public-v4 .es-service-content--subcategories .es-content-body{margin-top:42px}
+#estakada-public-v4 .es-service-content .es-content-intro>:last-child{margin-bottom:0}
+#estakada-public-v4 .es-service-content .es-content-body>p{margin:0 0 18px}
+#estakada-public-v4 .es-service-content .es-content-body h2{font:600 31px/1.12 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;margin:42px 0 18px}
+#estakada-public-v4 .es-service-content .es-content-body h3{font:600 22px/1.2 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase;margin:32px 0 12px}
+#estakada-public-v4 .es-service-content .es-content-body>h2:first-child,
+#estakada-public-v4 .es-service-content .es-content-body>h3:first-child{margin-top:0}
+#estakada-public-v4 .es-service-content .es-content-hero{display:flex;align-items:flex-end;min-height:430px;margin-bottom:42px;background:#222}
+#estakada-public-v4 .es-service-content .es-content-hero>img{object-position:center 58%}
+#estakada-public-v4 .es-service-content .es-content-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.12),transparent 58%);pointer-events:none}
+#estakada-public-v4 .es-service-content .es-content-hero-copy{position:relative;left:auto;bottom:auto;min-width:0;width:min(690px,62%);margin:0;padding:24px 28px;background:rgba(255,255,255,.84);border-left:5px solid var(--orange);backdrop-filter:blur(5px);overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content .es-content-hero-copy p{margin:0;font-size:15px;line-height:1.7}
+#estakada-public-v4 .es-service-content .es-content-hero-copy table{display:block;width:100%;max-width:100%;overflow-x:auto;border-collapse:collapse}
+#estakada-public-v4 .es-service-stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:28px 0 8px}
+#estakada-public-v4 .es-service-stage{min-width:0;min-height:178px;padding:20px;border-top:5px solid var(--orange);background:#efefed;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-content .es-service-stage h2{margin:0 0 12px;font:600 21px/1.1 Oswald,"Arial Narrow",Arial,sans-serif}
+#estakada-public-v4 .es-service-stage p{margin:0;font-size:13px;line-height:1.6}
+#estakada-public-v4 .es-service-body-types{margin:24px 0 32px}
+#estakada-public-v4 .es-service-body-types>ol,
+#estakada-public-v4 .es-service-body-types>ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;list-style:none;counter-reset:service-bodytype;margin:0;padding:0}
+#estakada-public-v4 .es-service-body-types>ol>li,
+#estakada-public-v4 .es-service-body-types>ul>li{position:relative;min-width:0;min-height:150px;counter-increment:service-bodytype;margin:0;padding:22px 22px 22px 72px;border-top:5px solid var(--orange);background:#efefed;overflow-wrap:anywhere}
+#estakada-public-v4 .es-service-body-types>ol>li::before,
+#estakada-public-v4 .es-service-body-types>ul>li::before{content:counter(service-bodytype,decimal-leading-zero);position:absolute;left:20px;top:21px;font:600 28px/1 Oswald,"Arial Narrow",Arial,sans-serif;color:var(--orange)}
+#estakada-public-v4 .es-service-body-types--wide-first>ol>li:first-child,
+#estakada-public-v4 .es-service-body-types--wide-first>ul>li:first-child{grid-column:1/-1}
+#estakada-public-v4 .es-service-body-types>ol>li>ul,
+#estakada-public-v4 .es-service-body-types>ul>li>ul{display:block;list-style:disc;margin:12px 0 0;padding-left:20px}
+#estakada-public-v4 .es-service-body-types li li{margin:0 0 6px;padding:0;border:0;background:none;min-height:0}
+#estakada-public-v4 .es-service-body-types li li::before{content:none}
+#estakada-public-v4 .es-service-note{padding:14px 16px;border-left:4px solid var(--orange);background:#fff4eb;font-size:13px;line-height:1.7;font-style:italic}
+#estakada-public-v4 .es-service-note+.es-service-note{margin-top:10px}
+#estakada-public-v4 .es-service-note p{margin:0;font-size:13px;line-height:1.7}
+#estakada-public-v4 .es-service-price-note{margin:0 0 34px;color:#62625f;font-size:12px}
+#estakada-public-v4 .es-service-price-note p{margin:0;font-size:12px}
+#estakada-public-v4 .es-service-closing{margin-top:28px;padding:24px;background:#efefed}
+#estakada-public-v4 .es-service-closing p{margin:0}
+#estakada-public-v4 .es-service-closing p+p{margin-top:12px}
+#estakada-public-v4 .es-service-table-scroll{max-width:100%;overflow-x:auto;margin:0 0 18px;border-top:3px solid #111}
+#estakada-public-v4 .es-service-content .es-service-table-scroll>table{display:table;width:100%;min-width:700px;max-width:none;margin:0;overflow:visible;border-collapse:collapse;font-size:13px;line-height:1.35}
+#estakada-public-v4 .es-service-table-scroll th,
+#estakada-public-v4 .es-service-table-scroll td{padding:12px 13px;border-bottom:1px solid #d9d9d5;text-align:left;vertical-align:top}
+#estakada-public-v4 .es-service-table-scroll thead th{background:#fff;font-size:11px;text-transform:uppercase}
+#estakada-public-v4 .es-service-table-scroll tbody tr:nth-child(odd){background:#efefed}
+#estakada-public-v4 .es-service-content--body-repair .es-service-table-scroll td[colspan="4"]{background:#111;color:#fff;font-weight:800;text-transform:uppercase}
+#estakada-public-v4 .es-service-content .es-price-wrap--before-body{margin:0 0 12px}
+#estakada-public-v4 .es-service-content .es-price-wrap--before-body table{min-width:0}
+#estakada-public-v4 .es-service-content .es-price-wrap--before-body td{width:150px;font-weight:800;white-space:nowrap}
+#estakada-public-v4 .es-service-content .es-price-wrap--before-body tbody th{font-weight:400}
+#estakada-public-v4 .es-service-content .es-price-scroll .es-service-price-three{min-width:0}
+#estakada-public-v4 .es-service-price-three td{width:150px;font-weight:800;white-space:nowrap}
+#estakada-public-v4 .es-service-content--price-three .es-service-table-scroll>table{min-width:0}
+#estakada-public-v4 .es-service-content--price-three .es-service-table-scroll td:nth-child(2),
+#estakada-public-v4 .es-service-content--price-three .es-service-table-scroll td:nth-child(3){width:150px;font-weight:800;white-space:nowrap}
+#estakada-public-v4 .es-service-before-after{margin-top:24px}
+#estakada-public-v4 .es-service-before-after-list{display:grid;gap:24px}
+#estakada-public-v4 .es-service-before-after figure{margin:0;background:#efefed;overflow:hidden}
+#estakada-public-v4 .es-service-before-after-media{position:relative}
+#estakada-public-v4 .es-service-before-after-media img{display:block;width:100%;height:auto;aspect-ratio:2/1;object-fit:cover}
+#estakada-public-v4 .es-service-before-after-label{position:absolute;top:16px;transform:translateX(-50%);background:rgba(17,17,17,.82);color:#fff;padding:7px 12px;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;backdrop-filter:blur(4px)}
+#estakada-public-v4 .es-service-before-after-label:first-of-type{left:25%}
+#estakada-public-v4 .es-service-before-after-label:last-of-type{left:75%;background:rgba(244,123,32,.9);color:#111}
+#estakada-public-v4 .es-service-before-after figcaption{padding:13px 16px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+#estakada-public-v4 .es-service-related-works{padding:40px;background:#fff;border-top:1px solid #d9d9d5}
+#estakada-public-v4 .es-service-works-kicker{margin:0 0 4px;font-size:11px;font-weight:800;letter-spacing:.13em;color:#666;text-transform:uppercase}
+#estakada-public-v4 .es-service-related-works>h2{margin:0 0 18px;font:600 40px/1.04 Oswald,"Arial Narrow",Arial,sans-serif;text-transform:uppercase}
+#estakada-public-v4 .es-service-related-works>h2 mark{background:none;color:var(--orange)}
+@media(max-width:1000px){
+  #estakada-public-v4 .es-service-related-works{padding-inline:24px}
+}
+@media(max-width:700px){
+  #estakada-public-v4 .es-service-content .es-content-body h2{font-size:27px}
+  #estakada-public-v4 .es-service-content .es-content-body h3{font-size:20px}
+  #estakada-public-v4 .es-service-content .es-service-stage h2{font-size:21px}
+  #estakada-public-v4 .es-service-content .es-content-hero{min-height:560px}
+  #estakada-public-v4 .es-service-content .es-content-hero-copy{width:calc(100% - 20px);right:auto;padding:20px}
+  #estakada-public-v4 .es-service-stages,
+  #estakada-public-v4 .es-service-body-types>ol,
+  #estakada-public-v4 .es-service-body-types>ul{grid-template-columns:1fr}
+  #estakada-public-v4 .es-service-stage{min-height:0}
+  #estakada-public-v4 .es-service-content .es-price-wrap--before-body table{font-size:11px}
+  #estakada-public-v4 .es-service-content .es-price-wrap--before-body th,
+  #estakada-public-v4 .es-service-content .es-price-wrap--before-body td{padding:9px 5px}
+  #estakada-public-v4 .es-service-content .es-price-wrap--before-body td,
+  #estakada-public-v4 .es-service-price-three td{width:64px}
+  #estakada-public-v4 .es-service-content--price-three .es-service-table-scroll>table{font-size:11px}
+  #estakada-public-v4 .es-service-content--price-three .es-service-table-scroll th,
+  #estakada-public-v4 .es-service-content--price-three .es-service-table-scroll td{padding:9px 5px}
+  #estakada-public-v4 .es-service-content--price-three .es-service-table-scroll td:nth-child(2),
+  #estakada-public-v4 .es-service-content--price-three .es-service-table-scroll td:nth-child(3){width:64px}
+  #estakada-public-v4 .es-service-related-works{padding:34px 16px}
+  #estakada-public-v4 .es-service-related-works>h2{font-size:34px}
+}

@@ -1,0 +1,12 @@
+<section class="es-service-subcategories" aria-label="{{ section_label }}">
+  <div class="es-service-subcategories-photo{% if section_image %} es-service-subcategories-photo--image{% endif %}">
+    {% if section_image %}<img src="{{ section_image.url }}" alt="{{ section_image.alt }}"{% if section_image.width %} width="{{ section_image.width }}" height="{{ section_image.height }}"{% endif %} decoding="async">{% endif %}
+    <div class="es-service-subcategories-caption"><h2>{{ section_photo_label|default:section_label }}</h2>{% if section_links %}<span>Услуг: {{ section_links|length }}</span>{% endif %}</div>
+  </div>
+  <nav class="es-service-subcategories-panel" aria-label="Подразделы {{ section_label }}">
+    {% if section_target %}<a class="es-service-subcategories-category{% if section_target == current_target %} is-current{% endif %}" href="{{ section_target }}"{% if section_target == current_target %} aria-current="page"{% endif %}><span>{{ section_label }}</span><span aria-hidden="true">↗</span></a>{% else %}<p class="es-service-subcategories-category-label">{{ section_label }}</p>{% endif %}
+    <div class="es-service-subcategories-links">
+      {% for child in section_links %}<a class="es-service-subcategories-link{% if child.target == current_target %} is-current{% endif %}" href="{{ child.target }}"{% if child.target == current_target %} aria-current="page"{% endif %}><span>{{ child.label }}</span><span aria-hidden="true">↗</span></a>{% endfor %}
+    </div>
+  </nav>
+</section>
