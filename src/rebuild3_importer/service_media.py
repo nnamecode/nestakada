@@ -181,6 +181,102 @@ def service_media_by_pair() -> dict[tuple[str, int], dict[str, Any]]:
     return {(row["sha256"], row["byte_size"]): row for row in service_projection_media_rows()}
 
 
+def service_source_copy_rows() -> tuple[dict[str, Any], ...]:
+    """The two reviewed HOME byte pairs need separate service identities."""
+    sources = (
+        ("MAP-010", "206083cd-b864-57b2-ad24-f3835e07ffd6",
+         "4d8d9e5c-3908-56c2-b11f-506d3633772b", "26ec05d7-cee1-5cc2-91e7-e690c54ae8ea",
+         "media/design-concepts/services-v4/body-repair.webp", 137872,
+         "783e8200f1ffdb3beaa6ff883ecfea682dbe7263baa11d252d436e7198fa933d"),
+        ("MAP-115", "07c018a9-1431-5a7e-8c84-b28aa5361d25",
+         "80ee0b33-cb69-54aa-bfa6-de53e4b0511d", "9523eaad-7978-5c0f-81f9-0627c600aacd",
+         "media/design-concepts/services-v4/car-wash.webp", 277134,
+         "efef7ac707f9fad0c9330814640d47b58cfb8f45ae5dc44e0bccce2af1c307af"),
+    )
+    service = service_media_by_pair()
+    result = []
+    for map_id, page_id, source_asset, source_file, path, size, digest in sources:
+        row = service.get((digest, size))
+        if row is None or (
+            row["map_id"], row["page_id"], row["source_path"],
+            row["asset_id"], row["file_id"], row["slot"], row["position"],
+        ) != (
+            map_id, page_id, path, str(uuid.uuid5(_NAMESPACE, "asset:" + path)),
+            str(uuid.uuid5(_NAMESPACE, "file:" + path)), "hero", 0,
+        ):
+            raise ManifestError("service-source-copy-authority")
+        result.append({**row, "source_asset_id": source_asset, "source_file_id": source_file})
+    return tuple(result)
+
+
+def service_source_copies_valid(package: Any, facts: dict) -> bool:
+    """Validate only the two closed initial-import copies, never a general clone."""
+    rows = service_source_copy_rows()
+    service_pairs = set(service_media_by_pair())
+    overlaps = [
+        (identity, str(fact[0]), fact[3], fact[4])
+        for (entity, identity), fact in facts.items()
+        if entity == "file" and len(fact) == 5 and (fact[3], fact[4]) in service_pairs
+    ]
+    if len(overlaps) != 2 or set(overlaps) != {
+        (row["source_file_id"], row["source_asset_id"], row["sha256"], row["byte_size"])
+        for row in rows
+    }:
+        return False
+    reserved = {row[key] for row in rows for key in ("asset_id", "file_id")}
+    if any(identity in reserved for _entity, identity in facts):
+        return False
+    for row in rows:
+        for source in (True, False):
+            asset_id = row["source_asset_id" if source else "asset_id"]
+            file_id = row["source_file_id" if source else "file_id"]
+            expected_asset = {
+                "id": asset_id, "purpose": "CONTENT",
+                "source_sha256": row["sha256"], "state": "READY",
+            }
+            expected_file = {
+                "id": file_id, "asset_id": asset_id, "kind": "MAIN",
+                "source_path": row["source_path"], "sha256": row["sha256"],
+                "byte_size": row["byte_size"], "mime_type": "image/webp",
+                "width": None, "height": None,
+            }
+            bindings = [
+                value for value in package.media_bindings
+                if str(value.target_asset_id) == asset_id or str(value.target_file_id) == file_id
+            ]
+            if (
+                [value for value in package.assets if value.get("id") == asset_id] != [expected_asset]
+                or [value for value in package.files if value.get("id") == file_id] != [expected_file]
+                or len(bindings) != 1
+            ):
+                return False
+            binding = bindings[0]
+            if (
+                str(binding.target_asset_id) != asset_id or str(binding.target_file_id) != file_id
+                or binding.origin != ("SOURCE_DB" if source else "APPROVED_PACKAGE")
+                or binding.resolved_unmatched is not False
+                or binding.source_asset_id != (uuid.UUID(asset_id) if source else None)
+                or binding.source_file_id != (uuid.UUID(file_id) if source else None)
+            ):
+                return False
+        source_asset = facts.get(("asset", row["source_asset_id"]))
+        source_file = facts.get(("file", row["source_file_id"]))
+        if (
+            source_asset is None or len(source_asset) != 6 or source_asset[1] != "ready"
+            or source_asset[5] not in (None, "", row["sha256"])
+            or source_file is None or len(source_file) != 5
+            or str(source_file[0]) != row["source_asset_id"] or source_file[1] != "main"
+        ):
+            return False
+        usages = [value for value in package.usages if value.get("asset_id") == row["asset_id"]]
+        if len(usages) != 1 or type(usages[0].get("position")) is not int or (
+            usages[0].get("scope"), usages[0].get("target_uuid"),
+            usages[0].get("slot"), usages[0].get("position"),
+        ) != ("PAGE_CURRENT", row["page_id"], "hero", 0):
+            return False
+    return True
+
+
 def bind_service_media(payload: dict[str, Any], page_id: str) -> dict[str, Any]:
     row = service_media_by_page().get(page_id)
     if row is None:

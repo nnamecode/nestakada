@@ -8,7 +8,14 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from rebuild3_importer.approved_logo import (
+    LOGO_ASSET_ID,
+    LOGO_FILE_ID,
+    final_logo_authority,
+    replaces_source_shared_logo,
+)
 from rebuild3_importer.manifest import ManifestLimits, PublicManifest, parse_public_manifest
+from rebuild3_importer.service_media import service_source_copies_valid, service_source_copy_rows
 from rebuild3_importer.source import SNAPSHOT_ID, SourceExecutor, SourceSession, TargetPageRef
 
 
@@ -17,8 +24,9 @@ MAX_PUBLIC_ROUTES = 114
 MAX_PUBLIC_SHARED = 2
 MAX_PUBLIC_MEDIA_FACTS = 2048
 EXACT_SOURCE_MEDIA = 238
-EXACT_PACKAGE_MEDIA = 65
-EXACT_TARGET_MEDIA = 303
+EXACT_LEGACY_PACKAGE_MEDIA = 65
+EXACT_PACKAGE_MEDIA = 68
+EXACT_TARGET_MEDIA = 306
 EXACT_PAGES = 112
 EXACT_ROUTES = 114
 EXACT_GALLERY_ALBUMS = 17
@@ -502,6 +510,19 @@ def _validate_media_projection(
     ):
         raise FreezeError("media-binding-arithmetic")
 
+    logo_authority = final_logo_authority(package, facts)
+    if (
+        LOGO_ASSET_ID in assets or LOGO_FILE_ID in files
+    ) and logo_authority is None:
+        raise FreezeError("approved-logo-authority")
+    copy_ids = {
+        row[key] for row in service_source_copy_rows() for key in ("asset_id", "file_id")
+    }
+    if (
+        LOGO_ASSET_ID in assets or copy_ids.intersection(set(assets) | set(files))
+    ) and not service_source_copies_valid(package, facts):
+        raise FreezeError("service-source-copy-authority")
+
     covered_target_usages: set[str] = set()
     null_target_usages: set[str] = set()
     bound_source_usages: set[str] = set()
@@ -518,15 +539,8 @@ def _validate_media_projection(
             continue
         source_id = str(binding.source_usage_id)
         source = facts.get(("usage", source_id))
-        shared_projection = (
-            source is not None
-            and len(source) == 7
-            and source[1] == "shared_block"
-            and source[5] is None
-            and source[6] is None
-            and target.get("scope") == "SITE_SETTINGS"
-            and target.get("slot") == "logo"
-            and target.get("position") == 0
+        shared_projection = source is not None and replaces_source_shared_logo(
+            source, target, logo_authority,
         )
         page_projection = (
             source is not None
@@ -543,12 +557,12 @@ def _validate_media_projection(
             source is None
             or len(source) != 7
             or source_id in bound_source_usages
-            or str(source[0]) != target.get("asset_id")
             or source[4] != "eligible"
             or (
                 not shared_projection
                 and (
                     not page_projection
+                    or str(source[0]) != target.get("asset_id")
                     or source[5] != target.get("scope")
                     or str(source[6]) != target.get("target_uuid")
                 )

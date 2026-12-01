@@ -2,6 +2,7 @@ import copy
 import hashlib
 import json
 import unittest
+from dataclasses import replace
 
 from rebuild3_importer.manifest import ManifestError, ManifestLimits, parse_public_manifest
 
@@ -90,6 +91,97 @@ LIMITS = ManifestLimits(2, 2, 3, 3, 2, 1, 1, 100_000, 60, 30, frozenset())
 
 
 class ManifestContractTests(unittest.TestCase):
+    @staticmethod
+    def _gallery_document(scope):
+        value = document()
+        home = value["sections"]["pages"][0]
+        if scope == "PAGE_PREVIOUS":
+            home["previous"] = copy.deepcopy(home["current"])
+            home["content_generation"] = 2
+            value["sections"]["usages"].append({
+                **value["sections"]["usages"][0],
+                "id": "00000000-0000-4000-8000-000000000101", "scope": scope,
+            })
+        version = home["current" if scope == "PAGE_CURRENT" else "previous"]
+        version["payload"]["fields"]["media"]["works"] = [IDS["gallery"]]
+        value["sections"]["usages"].append({
+            "id": "00000000-0000-4000-8000-000000000100", "asset_id": IDS["gallery"],
+            "scope": scope, "target_uuid": IDS["home"], "slot": "works", "position": 0,
+        })
+        return value
+
+    @staticmethod
+    def _parse_gallery_document(value):
+        sections = value["sections"]
+        for page in sections["pages"]:
+            for name in ("current", "previous"):
+                version = page[name]
+                if version is not None:
+                    version["sha256"] = hashlib.sha256(encoded(version["payload"])).hexdigest()
+        gallery_ids = {row["id"] for row in sections["assets"] if row["purpose"] == "GALLERY_ORIGINAL"}
+        limits = replace(
+            LIMITS, usages=len(sections["usages"]), files=len(sections["files"]),
+            gallery_photos=len(sections["gallery_photos"]),
+            total_file_bytes=sum(row["byte_size"] for row in sections["files"]),
+            gallery_file_bytes=sum(row["byte_size"] for row in sections["files"] if row["asset_id"] in gallery_ids),
+        )
+        return parse_public_manifest(encoded(reseal(value)), limits)
+
+    def test_preserves_bound_home_gallery_originals_in_current_and_previous_works(self):
+        for scope in ("PAGE_CURRENT", "PAGE_PREVIOUS"):
+            with self.subTest(scope=scope):
+                value = self._gallery_document(scope)
+                before = copy.deepcopy(value["sections"]["files"])
+                result = self._parse_gallery_document(value)
+                self.assertEqual(list(result.sections["files"]), before)
+                original, = [row for row in result.sections["usages"] if row["asset_id"] == IDS["gallery"]]
+                self.assertEqual((original["scope"], original["slot"], original["target_uuid"]),
+                                 (scope, "works", IDS["home"]))
+                self.assertEqual(len(result.sections["gallery_photos"]), 1)
+
+    def test_rejects_gallery_page_refs_outside_bound_home_works_and_invalid_gallery(self):
+        for case in ("hero", "service-page", "unbound", "main-file", "private-file", "missing-file",
+                     "site-asset", "gallery-as-logo", "invalid-album", "wrong-gallery-page", "missing-usage"):
+            with self.subTest(case=case):
+                value = self._gallery_document("PAGE_CURRENT")
+                sections = value["sections"]
+                home = sections["pages"][0]
+                use = sections["usages"][-1]
+                if case == "hero":
+                    home["current"]["payload"]["fields"]["media"].update(hero=IDS["gallery"], works=[])
+                    use["slot"] = "hero"
+                    sections["usages"] = [row for row in sections["usages"] if row["id"] != IDS["usage_content"]]
+                elif case == "service-page":
+                    old = home["current"]["payload"]["fields"]
+                    home["kind"] = "service_detail"
+                    home["current"]["payload"].update(kind="service_detail", fields={
+                        "seo": old["seo"], "heading": old["heading"], "intro": "", "body": "",
+                        "price_rows": [], "media": {"hero": IDS["content"], "body": [], "works": [IDS["gallery"]]},
+                    })
+                    sections["routes"][0]["outcome"] = "service_detail"
+                elif case == "unbound":
+                    sections["gallery_photos"] = []
+                elif case in ("main-file", "private-file"):
+                    sections["files"][2]["kind"] = "MAIN" if case == "main-file" else "PRIVATE_SOURCE"
+                elif case == "missing-file":
+                    sections["files"] = sections["files"][:2]
+                elif case == "site-asset":
+                    home["current"]["payload"]["fields"]["media"]["works"] = [IDS["logo"]]
+                    use["asset_id"] = IDS["logo"]
+                elif case == "gallery-as-logo":
+                    home["current"]["payload"]["fields"]["media"]["works"] = []
+                    sections["usages"].pop()
+                    sections["usages"][1]["asset_id"] = IDS["gallery"]
+                    value["site_settings"]["logo_asset_id"] = IDS["gallery"]
+                elif case == "invalid-album":
+                    sections["gallery_photos"][0]["album_id"] = "00000000-0000-4000-8000-000000000102"
+                elif case == "wrong-gallery-page":
+                    sections["gallery_albums"][0]["page_id"] = IDS["home"]
+                else:
+                    sections["usages"].pop()
+                with self.assertRaises(ManifestError):
+                    self._parse_gallery_document(value)
+
     def test_accepts_one_closed_coherent_projection(self):
         result = parse_public_manifest(encoded(document()), LIMITS)
         self.assertEqual(result.snapshot_id, "snapshot-1")

@@ -4,7 +4,7 @@
   <p><a href="{% url 'manage-pages' %}">← К страницам</a></p>
   <h1>Сотрудники</h1>
   <p><a href="{% url 'manage-staff-create' %}">Создать сотрудника</a></p>
-  <table>
+  <div class="admin-table-scroll" role="region" aria-label="Сотрудники" tabindex="0"><table>
     <thead><tr><th>Логин</th><th>Состояние</th><th>Поколение</th><th>Действия</th></tr></thead>
     <tbody>
       {% for row in rows %}
@@ -25,5 +25,5 @@
         <tr><td colspan="4">Сотрудников пока нет.</td></tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 {% endblock %}

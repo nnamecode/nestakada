@@ -384,8 +384,22 @@ class PublicHttpTests(PublicHttpFixture, TestCase):
         self.assertIn("Москва, Проспект 60-летия Октября, 15Б", html)
         self.assertIn("Ежедневно с 9:00 до 21:00", html)
         self.assertEqual(html.count('class="es-contact-photo"'), 5)
-        for asset in gallery:
-            self.assertIn(f"/media/img/{asset.id}/main.webp", html)
+        expected_urls = [f"/media/img/{asset.id}/main.webp" for asset in gallery]
+        expected_indexed = [(str(index), url) for index, url in enumerate(expected_urls)]
+        opener_images = re.findall(
+            r'<button\b[^>]*data-gallery-open="(\d+)"[^>]*>\s*<img\b[^>]*src="([^"]+)"', html,
+        )
+        stage_images = re.findall(r'<img\b(?=[^>]*\bdata-gallery-photo\b)[^>]*src="([^"]+)"', html)
+        thumb_images = re.findall(
+            r'<button\b[^>]*data-gallery-thumb="(\d+)"[^>]*>\s*<img\b[^>]*src="([^"]+)"', html,
+        )
+        self.assertEqual(opener_images, expected_indexed)
+        self.assertEqual(stage_images, expected_urls)
+        self.assertEqual(thumb_images, expected_indexed)
+        self.assertEqual(html.count('data-gallery-viewer'), 1)
+        self.assertEqual(html.count('data-gallery-dialog'), 1)
+        self.assertIn('src="/static/pages/public_gallery.js?v=5"', html)
+        self.assertIn('href="/static/pages/public_gallery.css?v=5"', html)
         self.assertNotIn("<form", html)
         self.assertNotIn("<input", html)
         self.assertNotIn("<textarea", html)

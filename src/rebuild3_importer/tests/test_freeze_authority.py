@@ -23,7 +23,9 @@ from rebuild3_importer.freeze_authority import (
     compose_page_route_authority,
     freeze_capture_digest,
 )
-from rebuild3_importer.service_media import service_body_media_rows, service_media_rows
+from rebuild3_importer.service_media import (
+    service_body_media_rows, service_media_rows, service_projection_media_rows,
+)
 from rebuild3_importer.content import validate_payload
 from rebuild3_importer.errors import ManifestError
 from rebuild3_importer.source import SourceSession
@@ -311,8 +313,12 @@ class PageRouteAuthorityTests(TestCase):
         ))
         wash = next(row for row in pages if row["kind"] == "service_wash_legacy_alias")
         self.assertEqual(wash["current_payload"]["kind"], "service_detail")
-        self.assertIsNone(wash["current_payload"]["fields"]["media"]["hero"])
         service_rows = {row["page_id"]: row for row in service_media_rows()}
+        self.assertEqual(service_rows[wash["id"]]["map_id"], "MAP-115")
+        self.assertEqual(
+            wash["current_payload"]["fields"]["media"]["hero"],
+            "2dc68e05-924e-59d2-816e-522cf6d1ccd7",
+        )
         service_pages = [row for row in pages if row["id"] in service_rows]
         self.assertEqual(len(service_pages), 58)
         for page in service_pages:
@@ -331,6 +337,23 @@ class PageRouteAuthorityTests(TestCase):
             [row["asset_id"] for row in service_body_media_rows()]
             + ["6fa5cdd8-dabd-52ab-b994-4e10ef2cb2c8"],
         )
+        projected_service_rows = service_projection_media_rows()
+        service_asset_ids = {row["asset_id"] for row in projected_service_rows}
+        expected_service_refs = {
+            (row["page_id"], row["slot"], row["position"], row["asset_id"])
+            for row in projected_service_rows
+        }
+        actual_service_refs = [
+            (page["id"], slot, position, asset_id)
+            for page in pages
+            for slot, asset_ids in validate_payload(
+                page["current_payload"], page["current_payload"]["kind"],
+            ).items()
+            for position, asset_id in enumerate(asset_ids)
+            if asset_id in service_asset_ids
+        ]
+        self.assertEqual(len(actual_service_refs), 60)
+        self.assertEqual(set(actual_service_refs), expected_service_refs)
 
         for target, name in (
             ("/nash-servisnyij-czentr", "Наш сервисный центр"),
@@ -342,6 +365,8 @@ class PageRouteAuthorityTests(TestCase):
                 self.assertEqual(
                     empty["current_payload"]["fields"]["heading"]["h1"], name,
                 )
+                self.assertNotIn(empty["id"], service_rows)
+                self.assertEqual(validate_payload(empty["current_payload"], "legacy_empty_main"), {})
 
         home = next(row for row in pages if row["kind"] == "home")
         home_fields = home["current_payload"]["fields"]

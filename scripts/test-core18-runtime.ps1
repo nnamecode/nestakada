@@ -2,14 +2,16 @@
 param(
     [switch]$Core20HomeDiagnostic,
     [switch]$Core20AuditConfirmation,
-    [switch]$Core20WorkflowConfirmation
+    [switch]$Core20WorkflowConfirmation,
+    [switch]$Core20ContactsGalleryDiagnostic,
+    [switch]$AdminWorkshopConfirmation
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if (@($Core20HomeDiagnostic, $Core20AuditConfirmation, $Core20WorkflowConfirmation | Where-Object { $_ }).Count -gt 1) { throw 'CORE18_MODE_INVALID' }
-$scope = if ($Core20HomeDiagnostic) { 'core20-home-diagnostic-20261129' } elseif ($Core20AuditConfirmation) { 'core20-audit-confirmation-20261129' } elseif ($Core20WorkflowConfirmation) { 'core20-workflow-confirmation-20261129' } else { 'core18-runtime-20261125' }
+if (@($Core20HomeDiagnostic, $Core20AuditConfirmation, $Core20WorkflowConfirmation, $Core20ContactsGalleryDiagnostic, $AdminWorkshopConfirmation | Where-Object { $_ }).Count -gt 1) { throw 'CORE18_MODE_INVALID' }
+$scope = if ($Core20HomeDiagnostic) { 'core20-home-diagnostic-20261129' } elseif ($Core20AuditConfirmation) { 'core20-audit-confirmation-20261129' } elseif ($Core20WorkflowConfirmation) { 'core20-workflow-confirmation-20261129' } elseif ($Core20ContactsGalleryDiagnostic) { 'core20-contacts-gallery-20261130' } elseif ($AdminWorkshopConfirmation) { 'admin-workshop-confirmation-20261201' } else { 'core18-runtime-20261125' }
 $runToken = [guid]::NewGuid().ToString('N')
 $resourcePrefix = "nestakada-$scope"
 $network = "$resourcePrefix-net"
@@ -251,6 +253,37 @@ try {
             '--noinput', '--verbosity', '2', '--failfast'
         )
         Write-Output 'CORE20_HOME_DIAGNOSTIC_TESTS_OK'
+    }
+    elseif ($Core20ContactsGalleryDiagnostic) {
+        Invoke-App -Command @(
+            'python', 'manage.py', 'test',
+            'modules.pages.tests.test_public_http.PublicHttpTests.test_contacts_render_exact_five_local_images_and_confirmed_facts',
+            'modules.pages.tests.test_public_http.PublicHttpTests.test_gallery_catalog_variants_and_direct_album_render_exact_order',
+            '--noinput', '--verbosity', '2', '--failfast'
+        )
+        Write-Output 'CORE20_CONTACTS_GALLERY_TESTS_OK cases=2'
+    }
+    elseif ($AdminWorkshopConfirmation) {
+        Invoke-App -Command @(
+            'python', 'manage.py', 'test',
+            'modules.accounts.tests.test_http_auth',
+            'modules.pages.tests.test_http_list',
+            'modules.pages.tests.test_http_editor',
+            'modules.pages.tests.test_http_site_settings',
+            'modules.pages.tests.test_http_staff',
+            'modules.pages.tests.test_http_grants',
+            'modules.pages.tests.test_http_create',
+            'modules.pages.tests.test_http_delete',
+            'modules.pages.tests.test_http_move',
+            'modules.pages.tests.test_http_publication',
+            'modules.pages.tests.test_http_url_change',
+            'modules.pages.tests.test_http_rename',
+            'modules.pages.tests.test_http_reorder',
+            'modules.audit.tests.test_http',
+            'modules.service_requests.tests.test_http_private',
+            'fitness', '--noinput', '--verbosity', '2', '--failfast'
+        ) -TimeoutSeconds 600
+        Write-Output 'ADMIN_WORKSHOP_HTTP_TESTS_OK'
     }
     else {
         $testCommand = @('python', 'manage.py', 'test', 'modules.service_requests', 'fitness', 'modules.pages.tests.test_public_home')

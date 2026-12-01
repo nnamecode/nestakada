@@ -8,10 +8,18 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from rebuild3_importer.approved_logo import (
+    LOGO_ASSET_ID,
+    LOGO_FILE_ID,
+    LOGO_SHA256,
+    logo_asset,
+    logo_file,
+)
 from rebuild3_importer.content import validate_payload
 from rebuild3_importer.freeze import (
     EXACT_GALLERY_ALBUMS,
     EXACT_GALLERY_PHOTOS,
+    EXACT_LEGACY_PACKAGE_MEDIA,
     EXACT_PACKAGE_MEDIA,
     EXACT_SOURCE_MEDIA,
     EXACT_TARGET_MEDIA,
@@ -30,7 +38,9 @@ from rebuild3_importer.freeze_authority import (
     compose_page_route_authority,
 )
 from rebuild3_importer.manifest import ManifestLimits
-from rebuild3_importer.service_media import INFOGRAPHIC_ASSET_ID, service_media_by_pair
+from rebuild3_importer.service_media import (
+    INFOGRAPHIC_ASSET_ID, service_media_by_pair, service_source_copy_rows,
+)
 
 
 EVIDENCE_SHA256 = "52823a26c535f6bcbb45601fccad630278d59d421ab5f87b25bb1390d28867ca"
@@ -330,7 +340,8 @@ def compose_freeze_package(capture: FreezeCapture) -> FreezePackage:
     package_only = [
         row for row in evidence if row["evidence_id"] not in used_evidence
     ]
-    if len(package_only) != EXACT_PACKAGE_MEDIA:
+    # The pinned CSV remains the historical cohort; the approved logo is separate.
+    if len(package_only) != EXACT_LEGACY_PACKAGE_MEDIA:
         raise FreezeError("media-package-only-count")
     service_media = service_media_by_pair()
     bound_service_media: set[tuple[str, int]] = set()
@@ -357,15 +368,48 @@ def compose_freeze_package(capture: FreezeCapture) -> FreezePackage:
         media_bindings.append(MediaBinding(
             asset_id, file_id, "APPROVED_PACKAGE", None, None, False,
         ))
+    copies = service_source_copy_rows()
+    copy_pairs = {(row["sha256"], row["byte_size"]) for row in copies}
+    if set(service_media) - bound_service_media != copy_pairs:
+        raise FreezeError("service-media-authority")
+    for row in copies:
+        pair = (row["sha256"], row["byte_size"])
+        candidate = evidence_by_pair.get(pair)
+        if (
+            candidate is None or candidate["evidence_id"] not in used_evidence
+            or candidate["source_path"] != row["source_path"]
+            or row["source_asset_id"] not in source_assets
+            or row["source_file_id"] not in source_files
+        ):
+            raise FreezeError("service-source-copy-authority")
+        assets.append({
+            "id": row["asset_id"], "purpose": "CONTENT",
+            "source_sha256": row["sha256"], "state": "READY",
+        })
+        files.append(_file_row(
+            file_id=row["file_id"], asset_id=row["asset_id"], kind="MAIN",
+            source_path=row["source_path"], digest=row["sha256"], byte_size=row["byte_size"],
+        ))
+        media_bindings.append(MediaBinding(
+            uuid.UUID(row["asset_id"]), uuid.UUID(row["file_id"]),
+            "APPROVED_PACKAGE", None, None, False,
+        ))
+        bound_service_media.add(pair)
     if bound_service_media != set(service_media):
         raise FreezeError("service-media-authority")
+    assets.append(logo_asset())
+    files.append(logo_file())
+    media_bindings.append(MediaBinding(
+        uuid.UUID(LOGO_ASSET_ID), uuid.UUID(LOGO_FILE_ID),
+        "APPROVED_PACKAGE", None, None, False,
+    ))
     if len(assets) != EXACT_TARGET_MEDIA or len(files) != EXACT_TARGET_MEDIA:
         raise FreezeError("media-target-count")
 
     settings_id = uuid.uuid4()
-    settings = _site_settings(settings_id, logo_asset_id)
+    settings = _site_settings(settings_id, LOGO_ASSET_ID)
     usages: list[dict[str, Any]] = [{
-        "id": str(uuid.uuid4()), "asset_id": logo_asset_id,
+        "id": str(uuid.uuid4()), "asset_id": LOGO_ASSET_ID,
         "scope": "SITE_SETTINGS", "target_uuid": str(settings_id),
         "slot": "logo", "position": 0,
     }]
@@ -432,7 +476,7 @@ def compose_freeze_package(capture: FreezeCapture) -> FreezePackage:
             if fact[5] is not None or fact[6] is not None or asset_id != logo_asset_id:
                 raise FreezeError("shared-usage-authority")
             candidates = target_by_projection.get(
-                (logo_asset_id, "SITE_SETTINGS", str(settings_id)), [],
+                (LOGO_ASSET_ID, "SITE_SETTINGS", str(settings_id)), [],
             )
         else:
             valid_projection = (
@@ -504,12 +548,16 @@ def compose_run_authority(
         row["sha256"] for row in package.files
         if row["mime_type"] == "image/svg+xml"
     )
+    expected_trusted_svg = frozenset(
+        row["sha256"] for row in _media_evidence()
+        if row["role"] == "trusted_design_svg_not_user_upload"
+    ) | {LOGO_SHA256}
     if (
         len(maximum_snapshot_id) != 200
         or len(package.usages) != 90
-        or total_bytes != 56_440_807
+        or total_bytes != 56_868_126
         or gallery_bytes != 41_176_391
-        or len(trusted_svg) != 3
+        or len(trusted_svg) != 4 or trusted_svg != expected_trusted_svg
     ):
         raise FreezeError("manifest-limit-authority")
     limits = ManifestLimits(

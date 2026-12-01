@@ -1,6 +1,6 @@
 {% extends "pages/public_base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}?v=20261122-actions1"><link rel="stylesheet" href="{% static 'pages/public_contacts.css' %}?v=20261123-contacts1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}?v=20261122-actions1"><link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}?v=5"><link rel="stylesheet" href="{% static 'pages/public_contacts.css' %}?v=20261130-contact-gallery2">{% endblock %}
 {% block content %}
 <section class="es-contacts-page">
   <nav class="es-contacts-breadcrumbs" aria-label="Хлебные крошки"><a href="/">Главная</a><span aria-hidden="true">/</span><span aria-current="page">{{ document.h1 }}</span></nav>
@@ -20,13 +20,23 @@
         <a class="es-contact-route" href="{{ shell.map_url }}" target="_blank" rel="noopener noreferrer">Построить маршрут <span aria-hidden="true">↗</span></a>
       </div>
     </div>
-    <section class="es-contact-gallery" aria-labelledby="es-contact-gallery-title">
+    <section class="es-contact-gallery" aria-labelledby="es-contact-gallery-title" data-gallery-viewer>
       <p class="es-contacts-kicker">АВТОТЕХЦЕНТР ИЗНУТРИ</p>
       <h2 id="es-contact-gallery-title">ФОТОГАЛЕРЕЯ</h2>
       <div class="es-contact-photo-grid">
-        {% for image in document.gallery %}<figure class="es-contact-photo"><img src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width and image.height %} width="{{ image.width }}" height="{{ image.height }}"{% endif %}></figure>{% endfor %}
+        {% for image in document.gallery %}<figure class="es-contact-photo"><button type="button" data-gallery-open="{{ forloop.counter0 }}" aria-haspopup="dialog" aria-label="Открыть фото {{ forloop.counter }} из {{ document.gallery|length }}"><img src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width and image.height %} width="{{ image.width }}" height="{{ image.height }}"{% endif %}></button></figure>{% endfor %}
       </div>
+      <dialog class="es-gallery-dialog" aria-labelledby="es-contact-viewer-title" data-gallery-dialog>
+        <header><div><p>АВТОТЕХЦЕНТР ИЗНУТРИ</p><h2 id="es-contact-viewer-title">ФОТОГАЛЕРЕЯ</h2></div><button type="button" class="es-gallery-close" data-gallery-close aria-label="Закрыть галерею">×</button></header>
+        <div class="es-gallery-stage">
+          {% for image in document.gallery %}<img src="{{ image.url }}" alt="{{ image.alt }}"{% if image.width and image.height %} width="{{ image.width }}" height="{{ image.height }}"{% endif %}{% if not forloop.first %} hidden loading="lazy"{% endif %} data-gallery-photo>{% endfor %}
+          <button type="button" class="es-gallery-arrow es-gallery-prev" data-gallery-prev aria-label="Предыдущее фото">←</button>
+          <button type="button" class="es-gallery-arrow es-gallery-next" data-gallery-next aria-label="Следующее фото">→</button>
+        </div>
+        <footer><span class="es-gallery-counter" aria-live="polite"><b>01</b> / {{ document.gallery|length|stringformat:"02d" }}</span><div class="es-gallery-thumbs" aria-label="Выбор фотографии">{% for image in document.gallery %}<button type="button" data-gallery-thumb="{{ forloop.counter0 }}" aria-label="Показать фото {{ forloop.counter }}" aria-current="{% if forloop.first %}true{% else %}false{% endif %}"><img src="{{ image.url }}" alt="" loading="lazy"></button>{% endfor %}</div></footer>
+      </dialog>
     </section>
   </article>
 </section>
 {% endblock %}
+{% block extra_body %}<script defer src="{% static 'pages/public_gallery.js' %}?v=5"></script>{% endblock %}

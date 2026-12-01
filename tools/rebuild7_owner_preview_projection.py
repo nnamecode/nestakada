@@ -23,6 +23,8 @@ EXPECTED_ADDED_BYTES = 10_862_163
 SERVICE_ADDED_FILES = 60
 LOGO_ASSET_ID = "c0528367-ced4-51af-8fa2-7c6681091ee0"
 LOGO_FILE_ID = "fbe3e3a4-c89e-5ead-8a9b-ea46805148bc"
+HOME_PAGE_ID = "e80c3de1-feea-4847-b550-325a825ffc0e"
+HOME_TEXT_BASELINE = "home-text.json"
 FAILURE_STAGES = frozenset({
     "UNAVAILABLE",
     "SERVICE_AUTHORITY",
@@ -41,6 +43,7 @@ FAILURE_STAGES = frozenset({
     "PROBE_SNAPSHOT_BEFORE",
     "PROBE_APPLY",
     "PROBE_ROLLBACK_COMPARE",
+    "HOME_TEXT",
 })
 FAILURE_STAGE = "UNAVAILABLE"
 DIAGNOSTIC_CODE = "R7_OWNER_PROJECTION_DIAGNOSTIC_UNAVAILABLE"
@@ -533,6 +536,169 @@ def verify_files(rows: tuple[dict[str, object], ...]) -> tuple[int, int, str]:
     return len(inventory), byte_count, hashlib.sha256(canonical(inventory)).hexdigest()
 
 
+def home_text_payload(payload: dict[str, object]) -> dict[str, object]:
+    """Rendering fixture only; no media, commands, publication or history changes."""
+    from modules.pages.content import validate_payload
+
+    before = validate_payload(payload, "home")
+    changed = copy.deepcopy(payload)
+    fields = changed["fields"]
+    fields["heading"]["h1"] = "Ж" * 255
+    for name in ("lead", "about", "contact_text"):
+        cells = "".join(f"<td>HOME_LONG_{name}_{index:02d}</td>" for index in range(13))
+        fields[name] = (
+            f"<p>HOME_LONG_{name}_BEGIN</p><p>{'Б' * 4000}</p>"
+            f"<table><tbody><tr>{cells}</tr></tbody></table>"
+            f"<p>HOME_LONG_{name}_END</p>"
+        )
+    if validate_payload(changed, "home") != before:
+        fail()
+    return changed
+
+
+def home_text_baseline(*, write: dict[str, object] | None = None) -> dict[str, object]:
+    """Private, run-bound baseline; no caller-controlled paths or payload logging."""
+    root_fd = open_root(BASELINE.parent)
+    try:
+        if write is not None:
+            raw = canonical(write) + b"\n"
+            if len(raw) > 5 * 1024 * 1024:
+                fail()
+            fd = os.open(HOME_TEXT_BASELINE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=root_fd)
+        else:
+            fd = open_relative_file(root_fd, HOME_TEXT_BASELINE)
+    finally:
+        os.close(root_fd)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 5 * 1024 * 1024):
+            fail()
+        if write is not None:
+            write_all(fd, raw)
+            os.fsync(fd)
+            return write
+        raw = b""
+        while chunk := os.read(fd, 65536):
+            raw += chunk
+            if len(raw) > 5 * 1024 * 1024:
+                fail()
+        value = json.loads(raw)
+        if canonical(value) + b"\n" != raw or type(value) is not dict or set(value) != {
+            "schema", "database", "page_id", "before", "unchanged_sha256", "fixture_sha256"
+        }:
+            fail()
+        return value
+    finally:
+        os.close(fd)
+
+
+def home_text_projection(*, apply: bool) -> None:
+    from django.apps import apps
+    from django.core.serializers.json import DjangoJSONEncoder
+    from django.db import connection, transaction
+    from modules.pages.content import canonical_payload_hash, validate_payload
+    from modules.pages.models import Page, PageContent, Route
+
+    set_stage("HOME_TEXT")
+    if (os.environ.get("DJANGO_SETTINGS_MODULE") != "config.settings.local_restore"
+            or os.environ.get("ESTAKADA_LOCAL_RESTORE") != "1"
+            or os.environ.get("ESTAKADA_RESTORE_VERIFY_WRITE") != "1"):
+        fail()
+    database = connection.settings_dict["NAME"]
+    prefix = "estakada_r7_"
+    suffix = database[len(prefix):] if database.startswith(prefix) else ""
+    if len(suffix) != 32 or uuid.UUID(hex=suffix).hex != suffix:
+        fail()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = current_database()")
+        if cursor.fetchone() != (f"estakada.r7-local-restore:{suffix}",):
+            fail()
+    read_baseline()  # The ordinary projection must already have its own authority.
+
+    def normalize(value: object) -> object:
+        return json.loads(json.dumps(value, cls=DjangoJSONEncoder))
+
+    def unchanged_digest() -> str:
+        # Exclude only this HOME's content and its coherent operation-result hash.
+        result = {}
+        for model in apps.get_models(include_auto_created=True):
+            if not model._meta.managed or model._meta.proxy:
+                continue
+            records = list(model._base_manager.order_by(model._meta.pk.name).values())
+            if model is PageContent:
+                for record in records:
+                    if str(record["page_id"]) == HOME_PAGE_ID:
+                        record.pop("current_payload")
+                        record.pop("current_hash")
+                        record.pop("last_result_hash")
+            result[model._meta.db_table] = records
+        return hashlib.sha256(canonical(normalize(result))).hexdigest()
+
+    with transaction.atomic():
+        page = Page.objects.select_for_update().get(pk=HOME_PAGE_ID, kind="home", is_published=True)
+        if (Page.objects.filter(kind="home").count() != 1
+                or list(Route.objects.filter(page=page, mode="PRIMARY").values_list("target", flat=True)) != ["/"]):
+            fail()
+        content = PageContent.objects.select_for_update().get(page=page)
+        current = content.current_payload
+        if canonical_payload_hash(current) != content.current_hash:
+            fail()
+        validate_payload(current, "home")
+        if content.last_result_hash not in (None, content.current_hash):
+            fail()
+        before_row = normalize(PageContent.objects.filter(page=page).values().get())
+        unchanged = unchanged_digest()
+        if apply:
+            expected = home_text_payload(current)
+            if expected == current:
+                fail()
+            baseline = {
+                "schema": "estakada.r7-home-text-v1", "database": database, "page_id": HOME_PAGE_ID,
+                "before": before_row, "unchanged_sha256": unchanged,
+                "fixture_sha256": canonical_payload_hash(expected),
+            }
+            home_text_baseline(write=baseline)  # Durable before database commit.
+        else:
+            baseline = home_text_baseline()
+            if (baseline["schema"] != "estakada.r7-home-text-v1" or baseline["database"] != database
+                    or baseline["page_id"] != HOME_PAGE_ID or baseline["unchanged_sha256"] != unchanged
+                    or type(baseline["before"]) is not dict):
+                fail()
+            original = baseline["before"]["current_payload"]
+            expected_overlay = home_text_payload(original)
+            if (canonical_payload_hash(original) != baseline["before"]["current_hash"]
+                    or canonical_payload_hash(expected_overlay) != baseline["fixture_sha256"]
+                    or current != expected_overlay or content.current_hash != baseline["fixture_sha256"]):
+                fail()
+            expected_row = copy.deepcopy(baseline["before"])
+            expected_row["current_payload"] = expected_overlay
+            expected_row["current_hash"] = baseline["fixture_sha256"]
+            expected_row["last_result_hash"] = (
+                None if baseline["before"]["last_result_hash"] is None else baseline["fixture_sha256"]
+            )
+            if before_row != expected_row:
+                fail()
+            expected = original
+        if PageContent.objects.filter(page=page, current_hash=content.current_hash,
+                                      current_payload=current).update(
+                current_payload=expected, current_hash=canonical_payload_hash(expected),
+                last_result_hash=(None if content.last_result_hash is None else canonical_payload_hash(expected))) != 1:
+            fail()
+        if unchanged_digest() != unchanged:
+            fail()
+        after_row = normalize(PageContent.objects.filter(page=page).values().get())
+        if apply:
+            after_row["current_payload"] = current
+            after_row["current_hash"] = content.current_hash
+            after_row["last_result_hash"] = content.last_result_hash
+            if after_row != before_row:
+                fail()
+        elif after_row != baseline["before"]:
+            fail()
+
+
 def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> None:
     from django.db import transaction
 
@@ -876,7 +1042,7 @@ def database_projection(rows: tuple[dict[str, object], ...], *, apply: bool) -> 
                 fail()
 
 
-def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
+def database_rollback_probe(rows: tuple[dict[str, object], ...], *, home_text: bool = False) -> None:
     from django.db import transaction
 
     from modules.media.models import Asset, AssetFile, AssetUsage
@@ -905,6 +1071,7 @@ def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
             "logo_assets": list(Asset.objects.filter(pk=LOGO_ASSET_ID).values()),
             "logo_files": list(AssetFile.objects.filter(pk=LOGO_FILE_ID).values()),
             "content": list(PageContent.objects.filter(page_id__in=page_ids).order_by("page_id").values()),
+            "home_content": list(PageContent.objects.filter(page_id=HOME_PAGE_ID).values()),
             "assets": list(Asset.objects.filter(id__in=asset_ids).order_by("id").values()),
             "files": list(AssetFile.objects.filter(id__in=file_ids).order_by("id").values()),
             "usages": list(AssetUsage.objects.filter(target_uuid__in=page_ids).order_by("id").values()),
@@ -922,6 +1089,22 @@ def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
         with transaction.atomic():
             set_stage("PROBE_APPLY")
             database_projection(rows, apply=True)
+            if home_text:
+                home_text_projection(apply=True)
+                with transaction.atomic():
+                    original = PageContent.objects.get(page_id=HOME_PAGE_ID)
+                    drift = copy.deepcopy(original.current_payload)
+                    drift["fields"]["heading"]["h1"] = "Unexpected fixture mutation"
+                    PageContent.objects.filter(page_id=HOME_PAGE_ID).update(current_payload=drift)
+                    try:
+                        home_text_projection(apply=False)
+                    except RuntimeError as exc:
+                        if str(exc) != "R7_OWNER_PROJECTION_HOME_TEXT_UNAVAILABLE":
+                            raise
+                    else:
+                        fail()
+                    transaction.set_rollback(True)
+                home_text_projection(apply=False)
             raise RollbackProbe
     except RollbackProbe:
         pass
@@ -931,7 +1114,9 @@ def database_rollback_probe(rows: tuple[dict[str, object], ...]) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 2 or sys.argv[1] not in {"apply", "verify", "probe"}:
+    if len(sys.argv) != 2 or sys.argv[1] not in {
+        "apply", "verify", "probe", "probe-home", "home-text-apply", "home-text-restore"
+    }:
         fail()
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.local_restore")
     import django
@@ -941,9 +1126,14 @@ def main() -> None:
 
     set_stage("SERVICE_AUTHORITY")
     rows = service_projection_media_rows()
-    if sys.argv[1] == "probe":
-        database_rollback_probe(rows)
-        print("R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback")
+    if sys.argv[1] in {"probe", "probe-home"}:
+        home_text = sys.argv[1] == "probe-home"
+        database_rollback_probe(rows, home_text=home_text)
+        suffix = "-home-text-roundtrip-drift" if home_text else ""
+        print(f"R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback{suffix}")
+    elif sys.argv[1] in {"home-text-apply", "home-text-restore"}:
+        home_text_projection(apply=sys.argv[1] == "home-text-apply")
+        print(f"R7_OWNER_PROJECTION_{sys.argv[1].upper().replace('-', '_')}_OK")
     elif sys.argv[1] == "apply":
         copy_files(rows + (logo_row(),))
         database_projection(rows, apply=True)

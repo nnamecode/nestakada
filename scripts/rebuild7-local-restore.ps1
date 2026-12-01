@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$OwnerInteractivePreview,
+    [switch]$OwnerHomeTextFixture,
+    [switch]$OwnerAdminPreview,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$RecoverPreviewRunId = '',
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RecoverPreviewNetworkId = '',
     [ValidatePattern('^[0-9a-f]{64}$')][string]$RecoverDbId = '',
@@ -10,6 +12,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($OwnerHomeTextFixture -and !$OwnerInteractivePreview) { throw 'R7_OWNER_HOME_TEXT_SWITCH_UNAVAILABLE' }
+if ($OwnerAdminPreview -and (!$OwnerInteractivePreview -or $OwnerHomeTextFixture -or $RecoverPreviewRunId)) { throw 'R7_ADMIN_PREVIEW_SWITCH_UNAVAILABLE' }
 
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $private = Join-Path $repo 'work\foundation\test\private'
@@ -18,6 +22,7 @@ $mediaSource = Join-Path $preview 'media'
 $serviceMediaSource = Join-Path $repo 'media\design-concepts\services-v4'
 $ownerProjectionTool = Join-Path $repo 'tools\rebuild7_owner_preview_projection.py'
 $ownerProjectionTestTool = Join-Path $repo 'tools\test_rebuild7_owner_preview_projection.py'
+$adminTools = @('rebuild7_admin_preview.py', 'rebuild7_admin_preview_settings.py', 'test_rebuild7_admin_preview.py')
 $workRoot = Join-Path $repo 'work\r7-local-001'
 $stagingRoot = Join-Path $workRoot 'staging'
 $resultsRoot = Join-Path $workRoot 'results'
@@ -52,6 +57,10 @@ $sourceGuardAfter = Join-Path $staging 'source-guard-after'
 $restoredMedia = Join-Path $staging 'restored-media'
 $ownerProjectionAuthority = Join-Path $staging 'owner-projection-authority'
 $ownerProjectionProbeAuthority = Join-Path $staging 'owner-projection-probe-authority'
+$adminPrivate = Join-Path $staging 'admin-private'
+$adminHelperId = ''
+$adminHelperName = ''
+$adminCreateUncertain = $false
 $phase = 'preflight'
 $restoreDatabaseCreated = $false
 $restoreAppStarted = $false
@@ -87,6 +96,8 @@ $runtimeBoundaryReady = $false
 $ownerProjectionMediaFiles = 0
 $ownerProjectionMediaBytes = 0
 $ownerProjectionMediaSha256 = ''
+$homeTextMayBeApplied = $false
+$homeTextRestored = $false
 
 function Fail-R7([string]$Reason = 'R7_LOCAL_RESTORE_UNAVAILABLE') { throw $Reason }
 
@@ -211,8 +222,14 @@ function Assert-ContainerIdentity([string]$Name, [string]$ExpectedId) {
 }
 
 function Assert-OwnedRestoreContainer([string]$Id, [string]$Name, [string]$Role, [string]$Image) {
-    if ($Id -notmatch '^[0-9a-f]{64}$' -or $Role -notin @('app', 'ingress')) { Fail-R7 'R7_OWNER_PREVIEW_OWNERSHIP_UNCERTAIN' }
-    $item = Read-Container $Id
+    if ($Id -notmatch '^[0-9a-f]{64}$' -or ($Role -notin @('app', 'ingress') -and !($OwnerAdminPreview -and $Role -ceq 'admin-helper'))) { Fail-R7 'R7_OWNER_PREVIEW_OWNERSHIP_UNCERTAIN' }
+    if ($Role -ceq 'admin-helper') {
+        $inspection = Invoke-DockerBounded @('inspect', $Id) 30000
+        if ($inspection.TimedOut -or $inspection.ExitCode -ne 0) { Fail-R7 'R7_OWNER_PREVIEW_OWNERSHIP_UNCERTAIN' }
+        $items = @($inspection.Output | ConvertFrom-Json)
+        if ($items.Count -ne 1) { Fail-R7 'R7_OWNER_PREVIEW_OWNERSHIP_UNCERTAIN' }
+        $item = $items[0]
+    } else { $item = Read-Container $Id }
     $labels = @($item.Config.Labels.PSObject.Properties)
     $expectedLabelCount = if ($Role -ceq 'ingress') { 4 } else { 3 }
     if (
@@ -644,6 +661,118 @@ function Invoke-AppHelper(
     return [string]$result[0]
 }
 
+function Assert-AdminPrivate([switch]$AllowEmpty) {
+    Assert-ContainedPathChain $repo $adminPrivate $true
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = Get-Acl -LiteralPath $adminPrivate
+    $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or
+        $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -cne $sid.Value -or
+        $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl') { Fail-R7 'R7_ADMIN_PREVIEW_PRIVATE_UNAVAILABLE' }
+    foreach ($name in @('django-secret', 'owner-password.txt')) {
+        $path = Join-Path $adminPrivate $name
+        if (Test-Path -LiteralPath $path) {
+            $item = Get-Item -Force -LiteralPath $path
+            $fileAcl = Get-Acl -LiteralPath $path
+            $fileRules = @($fileAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -or $item.Length -ne 96 -or
+                $fileAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or $fileRules.Count -ne 1 -or
+                $fileRules[0].IdentityReference.Value -cne $sid.Value -or $fileRules[0].AccessControlType -ne 'Allow' -or
+                $fileRules[0].FileSystemRights -ne 'FullControl') { Fail-R7 'R7_ADMIN_PREVIEW_PRIVATE_UNAVAILABLE' }
+        } elseif (!$AllowEmpty) { Fail-R7 'R7_ADMIN_PREVIEW_PRIVATE_UNAVAILABLE' }
+    }
+}
+
+function New-AdminPrivate {
+    New-Item -ItemType Directory -Path $adminPrivate | Out-Null
+    Assert-ContainedPathChain $repo $adminPrivate
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($sid)
+    $acl.SetAccessRuleProtection($true, $false)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $adminPrivate -AclObject $acl
+    Assert-AdminPrivate -AllowEmpty
+    foreach ($name in @('django-secret', 'owner-password.txt')) {
+        $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(48)
+        $value = [Convert]::ToHexString($bytes).ToLowerInvariant()
+        $stream = [IO.File]::Open((Join-Path $adminPrivate $name), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $encoded = [Text.Encoding]::ASCII.GetBytes($value); $stream.Write($encoded); $stream.Flush($true) }
+        finally { $stream.Dispose(); $value = $null; $bytes = $null; $encoded = $null }
+    }
+    Assert-AdminPrivate
+}
+
+function Remove-AdminHelper {
+    if (!$adminHelperId) { return }
+    Assert-OwnedRestoreContainer $adminHelperId $adminHelperName 'admin-helper' $appImage | Out-Null
+    $removed = Invoke-DockerBounded @('rm', '-f', $adminHelperId) 30000
+    if ($removed.TimedOut -or $removed.ExitCode -ne 0) { Fail-R7 'R7_ADMIN_PREVIEW_HELPER_CLEANUP_UNCERTAIN' }
+    $script:adminHelperId = ''
+}
+
+function Invoke-AdminHelper([ValidateSet('diagnostics','prepare','verify','http-smoke')][string]$Mode) {
+    if (!$OwnerAdminPreview -or $adminHelperId) { Fail-R7 'R7_ADMIN_PREVIEW_UNAVAILABLE' }
+    $script:adminHelperName = "nestakada-r7-admin-$Mode-$runId"
+    $network = if ($Mode -ceq 'diagnostics') { 'none' } else { $dbNetwork }
+    $args = @('create', '--name', $adminHelperName, '--network', $network,
+        '--label', 'estakada.scope=r7-local-restore', '--label', "estakada.run=$runId", '--label', 'estakada.role=admin-helper',
+        '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+        '--memory', '768m', '--cpus', '1', '--pids-limit', '128',
+        '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777',
+        '--env', 'PYTHONDONTWRITEBYTECODE=1', '--env', 'PYTHONPATH=/app:/admin-tools',
+        '--mount', "type=bind,source=$repo\src,target=/app,readonly")
+    foreach ($name in $adminTools) { $args += @('--mount', "type=bind,source=$repo\tools\$name,target=/admin-tools/$name,readonly") }
+    if ($Mode -cne 'diagnostics') {
+        Assert-OwnedRestoreDatabase
+        Assert-AdminPrivate
+        $stateMount = "type=bind,source=$adminPrivate,target=/admin-private" + $(if ($Mode -cne 'prepare') { ',readonly' } else { '' })
+        $args += @('--env', 'DJANGO_SETTINGS_MODULE=rebuild7_admin_preview_settings', '--env', 'ESTAKADA_LOCAL_RESTORE=1',
+            '--env', 'ESTAKADA_ADMIN_PREVIEW=1', '--env', "ESTAKADA_ADMIN_PREVIEW_RUN=$runId",
+            '--env', 'ESTAKADA_ALLOWED_HOSTS=localhost,127.0.0.1,testserver', '--env', 'ESTAKADA_PUBLIC_ORIGIN=http://127.0.0.1:18085',
+            '--env', 'ESTAKADA_SEO_ROBOTS_PROFILE=deny-all', '--env', "ESTAKADA_DB_NAME=$restoreDatabase", '--env', 'ESTAKADA_DB_USER=app_migrator',
+            '--env', 'ESTAKADA_DB_PASSWORD_FILE=/run/secrets/db-password', '--env', 'ESTAKADA_DB_HOST=db', '--env', 'ESTAKADA_DB_PORT=5432',
+            '--env', 'ESTAKADA_DB_SSLROOTCERT=/run/secrets/database-ca', '--mount', $stateMount,
+            '--mount', "type=bind,source=$private\migrator-password,target=/run/secrets/db-password,readonly",
+            '--mount', "type=bind,source=$private\database-ca,target=/run/secrets/database-ca,readonly")
+    }
+    $args += @('--entrypoint', 'python', $appImage, '-B')
+    if ($Mode -ceq 'diagnostics') { $args += '/admin-tools/test_rebuild7_admin_preview.py' }
+    else { $args += @('/admin-tools/rebuild7_admin_preview.py', $Mode) }
+    $script:adminCreateUncertain = $true
+    $created = Invoke-DockerBounded $args 30000
+    if ($created.TimedOut -or $created.ExitCode -ne 0 -or $created.Output -notmatch '^[0-9a-f]{64}$') { Fail-R7 'R7_ADMIN_PREVIEW_UNAVAILABLE' }
+    $script:adminHelperId = [string]$created.Output
+    $script:adminCreateUncertain = $false
+    Assert-OwnedRestoreContainer $adminHelperId $adminHelperName 'admin-helper' $appImage | Out-Null
+    $result = Invoke-DockerBounded @('start', '-a', $adminHelperId) 60000
+    $expected = 'R7_ADMIN_PREVIEW_' + $Mode.ToUpperInvariant().Replace('-', '_') + '_OK' + $(if ($Mode -ceq 'diagnostics') { ' cases=8' } else { '' })
+    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Output -cne $expected -or $result.Error) { Fail-R7 'R7_ADMIN_PREVIEW_UNAVAILABLE' }
+    Remove-AdminHelper
+}
+
+function Assert-AdminIngress {
+    $origin = 'http://127.0.0.1:18085'
+    $login = Invoke-WebRequest -UseBasicParsing -NoProxy -Uri "$origin/manage/login/" -TimeoutSec 5 -SkipHttpErrorCheck
+    if ($login.StatusCode -ne 200 -or !$login.Content.Contains('csrfmiddlewaretoken')) { Fail-R7 'R7_ADMIN_PREVIEW_HTTP_UNAVAILABLE' }
+    $anonymous = Invoke-WebRequest -UseBasicParsing -NoProxy -Uri "$origin/manage/pages/" -TimeoutSec 5 -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue
+    if ($anonymous.StatusCode -ne 302) { Fail-R7 'R7_ADMIN_PREVIEW_HTTP_UNAVAILABLE' }
+    $cases = @(@('POST','/manage/settings/'), @('POST','/manage/pages/11111111-1111-4111-8111-111111111111/save/'),
+        @('POST','/manage/login/?x=1'), @('POST','/manage/logout/?x=1'), @('POST','/%2fmanage/login/'),
+        @('POST','/static/pages/editor.js'), @('POST','/media/x'), @('PUT','/manage/login/'),
+        @('PATCH','/manage/settings/'), @('DELETE','/manage/pages/'), @('OPTIONS','/'), @('PUT','/static/x'))
+    foreach ($case in $cases) {
+        $response = Invoke-WebRequest -UseBasicParsing -NoProxy -Uri ($origin + $case[1]) -Method $case[0] -TimeoutSec 5 -SkipHttpErrorCheck
+        if ($response.StatusCode -ne 405) { Fail-R7 'R7_ADMIN_PREVIEW_HTTP_UNAVAILABLE' }
+    }
+    $ingress = Assert-OwnedRestoreContainer $restoreIngressId $restoreIngress 'ingress' $ingressImage
+    $ingressNetworks = @($ingress.NetworkSettings.Networks.PSObject.Properties.Name)
+    if ($ingressNetworks.Count -ne 2 -or $ingressNetworks -notcontains $dbNetwork -or $ingressNetworks -notcontains $previewNetwork) { Fail-R7 'R7_ADMIN_PREVIEW_HTTP_UNAVAILABLE' }
+    Invoke-AdminHelper 'http-smoke'
+    Invoke-AdminHelper 'verify'
+}
+
 function Invoke-MediaHelper([string]$Mode, [string]$AuthorityPath, [AllowNull()][string]$OutputPath) {
     if ($Mode -notin @('pack', 'check', 'verify')) { Fail-R7 }
     $args = @(
@@ -668,14 +797,16 @@ function Invoke-MediaHelper([string]$Mode, [string]$AuthorityPath, [AllowNull()]
 }
 
 function Invoke-OwnerProjectionHelper([string]$Mode) {
-    if (!$OwnerInteractivePreview -or $Mode -notin @('apply', 'verify', 'probe')) { Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE' }
+    if (!$OwnerInteractivePreview -or $Mode -notin @('apply', 'verify', 'probe', 'probe-home', 'home-text-apply', 'home-text-restore')) { Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE' }
+    if ($Mode -in @('probe-home', 'home-text-apply', 'home-text-restore') -and !$OwnerHomeTextFixture) { Fail-R7 'R7_OWNER_HOME_TEXT_SWITCH_UNAVAILABLE' }
     $restoredMediaMount = "type=bind,source=$restoredMedia,target=/restore-media"
-    $projectionAuthoritySource = if ($Mode -ceq 'probe') { $ownerProjectionProbeAuthority } else { $ownerProjectionAuthority }
+    $projectionAuthoritySource = if ($Mode -in @('probe', 'probe-home')) { $ownerProjectionProbeAuthority } else { $ownerProjectionAuthority }
     $projectionAuthorityMount = "type=bind,source=$projectionAuthoritySource,target=/projection-authority"
     if ($Mode -ceq 'verify') {
         $restoredMediaMount += ',readonly'
         $projectionAuthorityMount += ',readonly'
     }
+    if ($Mode -in @('home-text-apply', 'home-text-restore')) { $restoredMediaMount += ',readonly' }
     $args = @(
         'run', '--rm', '--name', "nestakada-r7-owner-projection-$Mode-$runId", '--network', $dbNetwork,
         '--read-only', '--user', '10001:10001',
@@ -699,14 +830,20 @@ function Invoke-OwnerProjectionHelper([string]$Mode) {
         '--mount', "type=bind,source=$private\migrator-password,target=/run/secrets/db-password,readonly",
         '--mount', "type=bind,source=$private\database-ca,target=/run/secrets/database-ca,readonly"
     )
-    if ($Mode -in @('apply', 'probe')) { $args += @('--env', 'ESTAKADA_RESTORE_VERIFY_WRITE=1') }
+    if ($Mode -in @('apply', 'probe', 'probe-home', 'home-text-apply', 'home-text-restore')) { $args += @('--env', 'ESTAKADA_RESTORE_VERIFY_WRITE=1') }
     $args += @($appImage, 'python', '-B', '/tools/rebuild7_owner_preview_projection.py', $Mode)
     $result = @(Invoke-Docker $args)
-    if ($Mode -ceq 'probe') {
-        if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback') {
+    if ($Mode -in @('probe', 'probe-home')) {
+        $probeSuffix = if ($Mode -ceq 'probe-home') { '-home-text-roundtrip-drift' } else { '' }
+        if ($result.Count -ne 1 -or [string]$result[0] -cne "R7_OWNER_PROJECTION_PROBE_OK cases=transaction-map019-history-rollback$probeSuffix") {
             Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE'
         }
         return [ordered]@{ probe = 'PASS' }
+    }
+    if ($Mode -in @('home-text-apply', 'home-text-restore')) {
+        $fixtureCode = $Mode.ToUpperInvariant().Replace('-', '_')
+        if ($result.Count -ne 1 -or [string]$result[0] -cne "R7_OWNER_PROJECTION_$($fixtureCode)_OK") { Fail-R7 'R7_OWNER_PROJECTION_HOME_TEXT_UNAVAILABLE' }
+        return [ordered]@{ homeText = 'PASS' }
     }
     $pattern = "^R7_OWNER_PROJECTION_$($Mode.ToUpperInvariant())_OK assets=61 files=61 usages=60 site_logos=1 media_files=(?<files>[1-9][0-9]*) media_bytes=(?<bytes>[1-9][0-9]*) media_sha256=(?<sha>[0-9a-f]{64})$"
     $match = if ($result.Count -eq 1) { [regex]::Match([string]$result[0], $pattern) } else { $null }
@@ -738,7 +875,7 @@ function Invoke-OwnerProjectionSourceTests {
         '--entrypoint', 'python', $appImage, '-B', '/tools/test_rebuild7_owner_preview_projection.py'
     )
     $result = @(Invoke-Docker $args)
-    if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_TESTS_OK cases=9') {
+    if ($result.Count -ne 1 -or [string]$result[0] -cne 'R7_OWNER_PROJECTION_TESTS_OK cases=11') {
         Fail-R7 'R7_OWNER_PROJECTION_TESTS_UNAVAILABLE'
     }
 }
@@ -917,6 +1054,14 @@ try {
     foreach ($path in @($repo, $private, $preview, $mediaSource, $serviceMediaSource, $ownerProjectionTool, $ownerProjectionTestTool, (Join-Path $repo 'src'), (Join-Path $repo 'docs\analytics-route-map.csv'))) {
         if (!(Test-Path -LiteralPath $path)) { Fail-R7 }
     }
+    if ($OwnerAdminPreview) {
+        foreach ($name in $adminTools) {
+            $item = Get-Item -Force -LiteralPath (Join-Path $repo "tools\$name")
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail-R7 'R7_ADMIN_PREVIEW_SOURCE_INVALID' }
+        }
+        $item = Get-Item -Force -LiteralPath (Join-Path $repo 'environment\rebuild5-preview\admin-view.conf')
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail-R7 'R7_ADMIN_PREVIEW_SOURCE_INVALID' }
+    }
     foreach ($path in @($repo, $private, $preview, $mediaSource, $serviceMediaSource)) { Assert-Directory $path }
     Assert-ContainedPathChain ([IO.Path]::GetPathRoot($repo)) $repo
     Assert-ContainedPathChain $repo $serviceMediaSource $true
@@ -996,6 +1141,7 @@ try {
         Invoke-OwnerProjectionSourceTests
     }
 
+    if ($OwnerAdminPreview) { Invoke-AdminHelper 'diagnostics' }
     $stagingDirectories = @($staging, $capture, $verify, $finalCapture, $restoredMedia, $ownerProjectionAuthority, $ownerProjectionProbeAuthority)
     if ($OwnerInteractivePreview) { $stagingDirectories += @($sourceGuardBefore, $sourceGuardAfter) }
     New-Item -ItemType Directory -Path $stagingDirectories | Out-Null
@@ -1055,7 +1201,8 @@ try {
     $verifyLine = Invoke-AppHelper "nestakada-r7-verify-$runId" $restoreDatabase $verify $capture @('python', '-B', '/tools/rebuild7_generation.py', 'verify')
     if ($OwnerInteractivePreview) {
         $phase = 'owner-projection-probe'
-        Invoke-OwnerProjectionHelper 'probe' | Out-Null
+        $probeMode = if ($OwnerHomeTextFixture) { 'probe-home' } else { 'probe' }
+        Invoke-OwnerProjectionHelper $probeMode | Out-Null
         $phase = 'owner-projection-apply'
         $projectionApply = Invoke-OwnerProjectionHelper 'apply'
         $ownerProjectionMediaFiles = [int]$projectionApply.files
@@ -1068,10 +1215,22 @@ try {
             [long]$projectionVerify.bytes -ne $ownerProjectionMediaBytes -or
             [string]$projectionVerify.sha256 -cne $ownerProjectionMediaSha256
         ) { Fail-R7 'R7_OWNER_PROJECTION_UNAVAILABLE' }
+        if ($OwnerHomeTextFixture) {
+            $phase = 'owner-home-text-apply'
+            $homeTextMayBeApplied = $true
+            Invoke-OwnerProjectionHelper 'home-text-apply' | Out-Null
+        }
     }
 
+    if ($OwnerAdminPreview) {
+        $phase = 'admin-prepare'
+        New-AdminPrivate
+        Invoke-AdminHelper 'prepare'
+    }
     $phase = 'http'
     $publicOrigin = if ($OwnerInteractivePreview) { 'http://127.0.0.1:18085' } else { 'http://localhost:8000' }
+    $httpSettings = if ($OwnerAdminPreview) { 'rebuild7_admin_preview_settings' } else { 'config.settings.local_restore' }
+    $httpPythonPath = if ($OwnerAdminPreview) { '/app:/admin-tools' } else { '/app' }
     $httpArgs = @(
         'run', '-d', '--name', $restoreApp,
         '--label', 'estakada.scope=r7-local-restore', '--label', "estakada.run=$runId", '--label', 'estakada.role=app',
@@ -1080,8 +1239,8 @@ try {
         '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m,uid=10001,gid=10001,mode=1777',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
         '--memory', '768m', '--cpus', '1.0', '--pids-limit', '128',
-        '--env', 'PYTHONDONTWRITEBYTECODE=1', '--env', 'PYTHONPATH=/app',
-        '--env', 'DJANGO_SETTINGS_MODULE=config.settings.local_restore', '--env', 'ESTAKADA_LOCAL_RESTORE=1',
+        '--env', 'PYTHONDONTWRITEBYTECODE=1', '--env', "PYTHONPATH=$httpPythonPath",
+        '--env', "DJANGO_SETTINGS_MODULE=$httpSettings", '--env', 'ESTAKADA_LOCAL_RESTORE=1',
         '--env', 'ESTAKADA_DJANGO_SECRET=r7-local-ephemeral-only',
         '--env', 'ESTAKADA_ALLOWED_HOSTS=localhost,127.0.0.1,testserver',
         '--env', "ESTAKADA_PUBLIC_ORIGIN=$publicOrigin", '--env', 'ESTAKADA_SEO_ROBOTS_PROFILE=deny-all',
@@ -1092,9 +1251,18 @@ try {
         '--mount', "type=bind,source=$repo\tools\rebuild7_http_smoke.py,target=/tools/rebuild7_http_smoke.py,readonly",
         '--mount', "type=bind,source=$repo\docs\analytics-route-map.csv,target=/authority/analytics-route-map.csv,readonly",
         '--mount', "type=bind,source=$private\migrator-password,target=/run/secrets/db-password,readonly",
-        '--mount', "type=bind,source=$private\database-ca,target=/run/secrets/database-ca,readonly",
-        $appImage, 'python', '-B', '/app/manage.py', 'runserver', '0.0.0.0:8000', '--noreload'
+        '--mount', "type=bind,source=$private\database-ca,target=/run/secrets/database-ca,readonly"
     )
+    if ($OwnerAdminPreview) {
+        Assert-OwnedRestoreDatabase
+        Assert-AdminPrivate
+        $httpArgs += @('--env', 'ESTAKADA_ADMIN_PREVIEW=1', '--env', "ESTAKADA_ADMIN_PREVIEW_RUN=$runId",
+            '--mount', "type=bind,source=$adminPrivate\django-secret,target=/admin-private/django-secret,readonly")
+        foreach ($name in @('rebuild7_admin_preview.py', 'rebuild7_admin_preview_settings.py')) {
+            $httpArgs += @('--mount', "type=bind,source=$repo\tools\$name,target=/admin-tools/$name,readonly")
+        }
+    }
+    $httpArgs += @($appImage, 'python', '-B', '/app/manage.py', 'runserver', '0.0.0.0:8000', '--noreload')
     $appIds = @(Invoke-Docker $httpArgs)
     if ($appIds.Count -ne 1 -or [string]$appIds[0] -notmatch '^[0-9a-f]{64}$') { Fail-R7 'R7_RESTORE_APP_CREATE_FAILED' }
     $restoreAppId = [string]$appIds[0]
@@ -1113,6 +1281,7 @@ try {
     if ($OwnerInteractivePreview) {
         $phase = 'owner-preview'
         $canonicalNginx = Join-Path $repo 'environment\rebuild5-preview\nginx.conf'
+        if ($OwnerAdminPreview) { $canonicalNginx = Join-Path $repo 'environment\rebuild5-preview\admin-view.conf' }
         $staticSource = Join-Path $repo 'src\modules\pages\static'
         foreach ($path in @($canonicalNginx, $staticSource)) {
             if (!(Test-Path -LiteralPath $path)) { Fail-R7 'R7_OWNER_PREVIEW_SOURCE_INVALID' }
@@ -1196,7 +1365,13 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (!$previewReady) { Fail-R7 'R7_OWNER_PREVIEW_READINESS_FAILED' }
-        Write-Output 'R7_OWNER_PREVIEW_READY url=http://127.0.0.1:18085 timeoutMinutes=30 stopToken=STOP'
+        if ($OwnerAdminPreview) {
+            $phase = 'admin-ingress-verify'
+            Assert-AdminIngress
+            Write-Output "R7_ADMIN_PREVIEW_READY run=$runId url=http://127.0.0.1:18085/manage/login/ timeoutMinutes=30 stopToken=STOP"
+        } else {
+            Write-Output 'R7_OWNER_PREVIEW_READY url=http://127.0.0.1:18085 timeoutMinutes=30 stopToken=STOP'
+        }
         [Console]::Out.Flush()
         $stopTask = [Console]::In.ReadLineAsync()
         if (!$stopTask.Wait([TimeSpan]::FromMinutes(30))) { Fail-R7 'R7_OWNER_PREVIEW_TIMEOUT' }
@@ -1216,6 +1391,16 @@ try {
         $restoreAppId = ''
         Assert-RestoreClientInventory
 
+        if ($OwnerAdminPreview) {
+            $phase = 'admin-post-verify'
+            Invoke-AdminHelper 'verify'
+        }
+        if ($homeTextMayBeApplied) {
+            $phase = 'owner-home-text-restore'
+            Invoke-OwnerProjectionHelper 'home-text-restore' | Out-Null
+            $homeTextMayBeApplied = $false
+            $homeTextRestored = $true
+        }
         $phase = 'owner-projection-post-verify'
         $projectionPost = Invoke-OwnerProjectionHelper 'verify'
         Assert-RestoreClientInventory
@@ -1274,6 +1459,7 @@ try {
             ownerPreviewLoopbackOnly = 'PASS'
             ownerPreviewBridgeInternal = 'NO'
             ownerPreviewProjection = 'exact60-page-usages-plus-one-site-logo'
+            homeTextFixture = $(if ($OwnerHomeTextFixture -and $homeTextRestored) { 'RESTORED_EXACT' } else { 'NOT_REQUESTED' })
             sourcePostAudit = 'PASS'
         }
     } else {
@@ -1295,6 +1481,15 @@ try {
             sourcePostAudit = 'PASS'
         }
     }
+    if ($OwnerAdminPreview) {
+        $safeResult['schema'] = 'estakada.r7-admin-preview-result-v1'
+        $safeResult['adminViewOnly'] = 'PASS'
+        $safeResult['adminAuthSmoke'] = 'PASS'
+        $safeResult['adminIngressBoundary'] = 'PASS'
+        $safeResult['adminIngressAuthSmoke'] = 'PASS'
+        $safeResult['adminProtectedRowsPostAudit'] = 'PASS'
+        $safeResult['restoreProjectionProof'] = 'PRE_AUTH_ONLY'
+    }
     $resultPath = Join-Path $resultsRoot "$runId.json"
     if (Test-Path -LiteralPath $resultPath) { Fail-R7 }
 }
@@ -1308,6 +1503,11 @@ finally {
     if ($coordinatorLockOwned) {
         $cleanupFailures = [Collections.Generic.List[string]]::new()
         if ($runtimeBoundaryReady) {
+            if ($adminCreateUncertain) { $cleanupFailures.Add('admin-helper-create-uncertain') }
+            if ($adminHelperId) {
+                try { Remove-AdminHelper }
+                catch { $cleanupFailures.Add('admin-helper') }
+            }
             if ($captureMigrationMayExist) {
                 try { Remove-CaptureMigrationContainer }
                 catch { $cleanupFailures.Add('capture-migration') }
@@ -1325,6 +1525,15 @@ finally {
                     & docker.exe rm -f $restoreAppId 2>$null | Out-Null
                     if ($LASTEXITCODE -ne 0) { throw 'app' }
                 } catch { $cleanupFailures.Add('app') }
+            }
+            if ($homeTextMayBeApplied) {
+                try {
+                    Assert-OwnedRestoreDatabase
+                    Assert-RestoreClientInventory
+                    Invoke-OwnerProjectionHelper 'home-text-restore' | Out-Null
+                    $homeTextMayBeApplied = $false
+                    $homeTextRestored = $true
+                } catch { $cleanupFailures.Add('home-text-restore') }
             }
             if ($previewNetworkId -match '^[0-9a-f]{64}$') {
                 try {

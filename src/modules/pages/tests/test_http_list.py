@@ -64,19 +64,37 @@ class AuthorizedPageListTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Первая")
         self.assertContains(response, "Вторая")
-        self.assertContains(response, "/first/")
-        self.assertContains(response, "all", count=2)
+        self.assertContains(response, f'href="/manage/pages/{self.first.id}/"', count=1)
+        self.assertContains(response, f'href="/manage/pages/{self.second.id}/"', count=1)
+        self.assertLess(response.content.index("Первая".encode()), response.content.index("Вторая".encode()))
+        self.assertNotContains(response, "/first/")
+        self.assertNotContains(response, "legacy_empty_main")
+        self.assertContains(response, 'href="/manage/settings/"', count=1)
+        self.assertContains(response, 'href="/manage/staff/"', count=1)
         self.assertNotContains(response, "private_marker")
         self.assertNotContains(response, "1" * 64)
         self.assertEqual(response["Cache-Control"], "private, no-store")
 
-    def test_employee_sees_only_exact_granted_page_and_groups(self):
+    def test_employee_sees_only_exact_granted_page_and_no_owner_navigation(self):
         response = self._login(self.employee).get("/manage/pages/")
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Первая")
         self.assertContains(response, "Вторая")
-        self.assertContains(response, "text")
+        self.assertContains(response, f'href="/manage/pages/{self.second.id}/"', count=1)
+        self.assertNotContains(response, f'/manage/pages/{self.first.id}/')
+        self.assertNotContains(response, "/second/")
+        for owner_url in ("/manage/settings/", "/manage/staff/", "/manage/grants/", "/manage/audit/"):
+            self.assertNotContains(response, f'href="{owner_url}"')
+        self.assertNotContains(response, 'href="/manage/requests/"')
         self.assertNotContains(response, "payload-2")
+
+    def test_page_title_is_escaped_in_label_and_edit_link(self):
+        Page.objects.filter(pk=self.second.pk).update(name='<img src=x onerror="bad()"> & title')
+        response = self._login(self.employee).get("/manage/pages/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '&lt;img src=x onerror=&quot;bad()&quot;&gt; &amp; title', count=2)
+        self.assertNotContains(response, '<img src=x')
+        self.assertContains(response, f'href="/manage/pages/{self.second.id}/"', count=1)
 
     def test_generation_drift_flushes_before_page_query(self):
         client = self._login(self.employee)

@@ -1,6 +1,6 @@
 {% extends "pages/public_base.html" %}
 {% load static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}?v=20261129-homefields1"><link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}?v=5">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/public_home.css' %}?v=20261130-homelead2"><link rel="stylesheet" href="{% static 'pages/public_gallery.css' %}?v=5">{% endblock %}
 {% block content %}
 <section class="es-hero">
   <div class="es-hero-copy"><h1{% if document.h1 != 'АВТОТЕХЦЕНТР ЭСТАКАДА' %} class="es-home-heading-custom"{% endif %}>{% if document.h1 == 'АВТОТЕХЦЕНТР ЭСТАКАДА' %}<span>АВТОТЕХЦЕНТР</span><br><mark>ЭСТАКАДА</mark>{% else %}{{ document.h1 }}{% endif %}</h1>{% if lead_html %}<div class="es-lead">{{ lead_html }}</div>{% endif %}</div>

@@ -4,7 +4,7 @@
   <p><a href="{% url 'manage-grant-staff' %}">← К сотрудникам</a></p>
   <h1>Доступ: {{ employee.username }}</h1>
   <p>Поколение доступа: {{ employee.generation }}</p>
-  <table>
+  <div class="admin-table-scroll" role="region" aria-label="Доступ к страницам" tabindex="0"><table>
     <thead><tr><th>Страница</th><th>Адрес</th><th>Тип</th><th>Группы</th><th></th></tr></thead>
     <tbody>
       {% for row in rows %}
@@ -16,5 +16,5 @@
         <tr><td colspan="5">Нет страниц, для которых можно выдать доступ.</td></tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 {% endblock %}

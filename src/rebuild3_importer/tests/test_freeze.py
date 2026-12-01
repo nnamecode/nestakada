@@ -344,16 +344,19 @@ class FreezeTests(TestCase):
             (package_value.assets[0]["id"], "shared_block", str(uuid.uuid4()),
              "embedded:logo", "eligible", None, None),
         )
-        _validate_media_projection(
-            tuple(shared),
-            replace(
-                package_value,
-                usages=(logo_usage,),
-                usage_bindings=(UsageBinding(
-                    uuid.UUID(logo_usage["id"]), first_source_id,
-                ),),
-            ),
-        )
+        # A generic shared-block-to-settings mapping is no longer authority.
+        # Only the separately tested exact HLOG replacement may do this.
+        with self.assertRaisesRegex(FreezeError, "usage-binding-source"):
+            _validate_media_projection(
+                tuple(shared),
+                replace(
+                    package_value,
+                    usages=(logo_usage,),
+                    usage_bindings=(UsageBinding(
+                        uuid.UUID(logo_usage["id"]), first_source_id,
+                    ),),
+                ),
+            )
 
         wrong = {**logo_usage, "scope": "PAGE_CURRENT", "target_uuid": str(PAGE)}
         with self.assertRaisesRegex(FreezeError, "usage-binding-source"):

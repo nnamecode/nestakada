@@ -52,6 +52,55 @@ class ProjectionFilesystemTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def _home_baseline(self):
+        return {
+            "schema": "estakada.r7-home-text-v1", "database": "estakada_r7_" + "a" * 32,
+            "page_id": projection.HOME_PAGE_ID, "before": {"current_payload": {}},
+            "unchanged_sha256": "b" * 64, "fixture_sha256": "c" * 64,
+        }
+
+    def test_home_baseline_roundtrip_exclusive_and_symlink_denial(self) -> None:
+        value = self._home_baseline()
+        with patch.object(projection, "BASELINE", self.baseline):
+            projection.home_text_baseline(write=value)
+            self.assertEqual(projection.home_text_baseline(), value)
+            with self.assertRaises(FileExistsError):
+                projection.home_text_baseline(write=value)
+            private_file = self.baseline.parent / projection.HOME_TEXT_BASELINE
+            private_file.unlink()
+            target = self.root / "unrelated"
+            target.write_bytes(b"unchanged")
+            private_file.symlink_to(target)
+            with self.assertRaises(RuntimeError):
+                projection.home_text_baseline()
+            with self.assertRaises(FileExistsError):
+                projection.home_text_baseline(write=value)
+            self.assertEqual(target.read_bytes(), b"unchanged")
+
+    def test_home_baseline_rejects_tampered_shape_permissions_and_hardlink(self) -> None:
+        value = self._home_baseline()
+        private_file = self.baseline.parent / projection.HOME_TEXT_BASELINE
+        with patch.object(projection, "BASELINE", self.baseline):
+            projection.home_text_baseline(write=value)
+            for raw in (
+                json.dumps(value).encode(),
+                projection.canonical({**value, "extra": True}) + b"\n",
+                b'[]\n',
+                b'x' * (5 * 1024 * 1024 + 1),
+            ):
+                with self.subTest(bytes=len(raw)):
+                    private_file.write_bytes(raw)
+                    with self.assertRaises((RuntimeError, json.JSONDecodeError)):
+                        projection.home_text_baseline()
+            private_file.write_bytes(projection.canonical(value) + b"\n")
+            private_file.chmod(0o644)
+            with self.assertRaises(RuntimeError):
+                projection.home_text_baseline()
+            private_file.chmod(0o600)
+            os.link(private_file, self.root / "unexpected-hardlink")
+            with self.assertRaises(RuntimeError):
+                projection.home_text_baseline()
+
     def test_exact60_copy_and_full_inventory_drift(self) -> None:
         base_payload = b"base"
         base_path = self.restore / "img" / str(uuid.uuid4()) / "main.webp"
@@ -308,6 +357,6 @@ if __name__ == "__main__":
     stream = io.StringIO()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(ProjectionFilesystemTests)
     result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
-    if not result.wasSuccessful() or result.testsRun != 9:
+    if not result.wasSuccessful() or result.testsRun != 11:
         raise RuntimeError("R7_OWNER_PROJECTION_TESTS_UNAVAILABLE")
-    print("R7_OWNER_PROJECTION_TESTS_OK cases=9")
+    print("R7_OWNER_PROJECTION_TESTS_OK cases=11")

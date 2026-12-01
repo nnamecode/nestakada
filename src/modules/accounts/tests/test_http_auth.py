@@ -152,6 +152,9 @@ class LoginLogoutHttpTests(TestCase):
         self.assertContains(response, 'name="username"', count=1)
         self.assertContains(response, 'name="password"', count=1)
         self.assertContains(response, 'name="csrfmiddlewaretoken"', count=1)
+        self.assertContains(response, 'href="/static/pages/admin_workshop.css"', count=1)
+        self.assertContains(response, 'src="/static/pages/estakada-logo-clean.svg"', count=1)
+        self.assertNotContains(response, 'href="/manage/staff/"')
         return self.client.cookies["csrftoken"].value
 
     def _post_login(self, pairs: list[tuple[str, str]]):

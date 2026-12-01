@@ -176,10 +176,11 @@ body{margin:0;background:#fff}
 #estakada-public-v4 .es-hero-copy{min-width:0}
 #estakada-public-v4 .es-hero h1.es-home-heading-custom{white-space:normal;overflow-wrap:anywhere}
 .es-home-rich{min-width:0;max-width:100%;overflow-wrap:anywhere;overflow-x:auto}
+.es-hero .es-lead{min-width:0;overflow-wrap:anywhere;overflow-x:auto}
 #estakada-public-v4 .es-home-rich h2{margin:26px 0 13px;font:700 30px/1.15 "Oswald","Arial Narrow",Arial,sans-serif}
 #estakada-public-v4 .es-home-rich h3{margin:22px 0 11px;font-size:22px;line-height:1.2}
 #estakada-public-v4 .es-home-rich p,#estakada-public-v4 .es-home-rich ul,#estakada-public-v4 .es-home-rich ol,#estakada-public-v4 .es-home-rich blockquote{margin:0 0 16px}
-.es-home-rich table{border-collapse:collapse;max-width:100%}.es-home-rich td,.es-home-rich th{padding:8px;border:1px solid #d1d1ce}
+.es-home-rich table,.es-hero .es-lead table{border-collapse:collapse;max-width:100%}.es-home-rich td,.es-home-rich th,.es-hero .es-lead td,.es-hero .es-lead th{padding:8px;border:1px solid #d1d1ce}
 .es-home-contact-copy{margin-top:18px}
 #estakada-public-v4 .es-legacy-home{min-width:0;overflow-wrap:anywhere}
 #estakada-public-v4 .es-legacy-home h1.es-home-heading-custom{white-space:normal;overflow-wrap:anywhere;min-width:0}

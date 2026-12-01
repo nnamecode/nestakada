@@ -303,6 +303,9 @@ def _validate(sections: dict[str, tuple[dict[str, Any], ...]], settings: dict[st
         raise ManifestError("file-byte-total")
     settings_id = settings["id"]
     pages = {row["id"]: row for row in sections["pages"]}
+    gallery_photo_assets = {
+        _uuid(row["asset_id"], "photo-asset") for row in sections["gallery_photos"]
+    }
     expected_usages: set[tuple[str, str, str, int, str]] = {
         ("SITE_SETTINGS", settings_id, "logo", 0, settings["logo_asset_id"])
     }
@@ -326,7 +329,14 @@ def _validate(sections: dict[str, tuple[dict[str, Any], ...]], settings: dict[st
         scope = row["scope"]
         if asset_id not in asset_ids or scope not in {"PAGE_CURRENT", "PAGE_PREVIOUS", "SITE_SETTINGS"}:
             raise ManifestError("usage-reference")
-        if scope != "SITE_SETTINGS" and assets[asset_id]["purpose"] != "CONTENT":
+        bound_home_original = (
+            assets[asset_id]["purpose"] == "GALLERY_ORIGINAL"
+            and scope in {"PAGE_CURRENT", "PAGE_PREVIOUS"}
+            and pages.get(target, {}).get("kind") == "home" and slot == "works"
+            and asset_id in gallery_photo_assets
+            and (asset_id, "LEGACY_PUBLIC") in asset_kinds
+        )
+        if scope != "SITE_SETTINGS" and assets[asset_id]["purpose"] != "CONTENT" and not bound_home_original:
             raise ManifestError("usage-purpose")
         if scope == "SITE_SETTINGS" and (target != settings_id or slot != "logo" or position != 0):
             raise ManifestError("usage-settings")

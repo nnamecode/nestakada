@@ -16,7 +16,7 @@
   <form method="get" action="{% url 'manage-audit' %}">{% if filters.action %}<input type="hidden" name="action" value="{{ filters.action }}">{% endif %}{% if filters.target %}<input type="hidden" name="target" value="{{ filters.target }}">{% endif %}<label>Дата (МСК) <input type="date" name="date" required value="{{ filters.date }}"></label><button type="submit">Применить</button></form>
   <form method="get" action="{% url 'manage-audit' %}">{% if filters.action %}<input type="hidden" name="action" value="{{ filters.action }}">{% endif %}{% if filters.date %}<input type="hidden" name="date" value="{{ filters.date }}">{% endif %}<label>UUID объекта <input name="target" maxlength="36" required value="{{ filters.target }}"></label><button type="submit">Применить</button></form>
   <p><a href="{% url 'manage-audit' %}">Сбросить фильтр</a></p>
-  <table>
+  <div class="admin-table-scroll" role="region" aria-label="События журнала" tabindex="0"><table>
     <thead><tr><th>Время</th><th>Действие</th><th>Участник</th><th>Объект</th><th>Детали</th></tr></thead>
     <tbody>{% for row in rows %}<tr>
       <td>{% timezone "Europe/Moscow" %}{{ row.event.occurred_at|date:"d.m.Y H:i:s.u" }} МСК{% endtimezone %}</td>
@@ -25,6 +25,6 @@
       <td>{{ row.event.target_type }}{% if row.event.target_uuid %} · <code>{{ row.event.target_uuid }}</code>{% endif %}{% if row.event.secondary_uuid %}<br>Связано: <code>{{ row.event.secondary_uuid }}</code>{% endif %}</td>
       <td><code>{{ row.detail }}</code></td>
     </tr>{% empty %}<tr><td colspan="5">Событий по выбранным условиям нет.</td></tr>{% endfor %}</tbody>
-  </table>
+  </table></div>
   {% if next_url %}<p><a href="{{ next_url }}" rel="next">Следующие события</a></p>{% endif %}
 {% endblock %}

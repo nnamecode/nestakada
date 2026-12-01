@@ -1,20 +1,38 @@
 <!doctype html>
+{% load static %}
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Эстакада — управление{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'pages/admin_workshop.css' %}">
 </head>
-<body>
-  <header>
-    <strong>Панель управления «Эстакада»</strong>
+<body class="admin-workshop">
+  <header class="admin-topbar">
+    <div class="admin-brand">
+      <img src="{% static 'pages/estakada-logo-clean.svg' %}" width="106" height="63" alt="Эстакада">
+      <div><strong>ЭСТАКАДА</strong><span>Панель администрирования сайта</span></div>
+    </div>
     {% if request.user.is_authenticated %}
+    <div class="admin-session">
       <form method="post" action="{% url 'manage-logout' %}">
         {% csrf_token %}
-        <button type="submit">Выйти</button>
+        <button class="quiet" type="submit">Выйти</button>
       </form>
+    </div>
     {% endif %}
   </header>
-  <main>{% block content %}{% endblock %}</main>
+  {% if request.user.is_authenticated %}
+    <nav class="admin-nav" aria-label="Разделы управления">
+      <a href="{% url 'manage-pages' %}"{% if 'manage-page' in request.resolver_match.url_name %} aria-current="page"{% endif %}>Страницы</a>
+      {% if request.user.role == 'OWNER' %}
+        <a href="{% url 'manage-site-settings' %}"{% if request.resolver_match.url_name == 'manage-site-settings' %} aria-current="page"{% endif %}>Настройки сайта</a>
+        <a href="{% url 'manage-staff' %}"{% if 'manage-staff' in request.resolver_match.url_name %} aria-current="page"{% endif %}>Сотрудники</a>
+        <a href="{% url 'manage-grant-staff' %}"{% if 'manage-grant' in request.resolver_match.url_name %} aria-current="page"{% endif %}>Права доступа</a>
+        <a href="{% url 'manage-audit' %}"{% if request.resolver_match.url_name == 'manage-audit' %} aria-current="page"{% endif %}>Журнал действий</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+  <main class="admin-main"><div class="admin-panel{% if not request.user.is_authenticated %} admin-login{% endif %}">{% block content %}{% endblock %}</div></main>
 </body>
 </html>

@@ -1,0 +1,131 @@
+/* Private Workshop shell. Public templates do not load this stylesheet. */
+.admin-workshop {
+  --workshop-brand: #f4ac40;
+  --workshop-bg: #f3f2f0;
+  --workshop-panel: #fffefa;
+  --workshop-ink: #332e29;
+  --workshop-muted: #68615a;
+  --workshop-line: #dfded6;
+  --workshop-accent: #59412c;
+  --workshop-accent-bg: #faecd7;
+  margin: 0;
+  min-width: 0;
+  background: var(--workshop-bg);
+  color: var(--workshop-ink);
+  font: 14px/1.55 "Segoe UI", Arial, sans-serif;
+  overflow-wrap: anywhere;
+}
+.admin-workshop *, .admin-workshop *::before, .admin-workshop *::after { box-sizing: border-box; }
+.admin-workshop [hidden] { display: none !important; }
+.admin-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  min-height: 92px;
+  padding: 14px clamp(16px, 4vw, 46px);
+  border-top: 4px solid var(--workshop-brand);
+  border-bottom: 1px solid var(--workshop-line);
+  background: var(--workshop-panel);
+}
+.admin-brand, .admin-session { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.admin-brand { flex: 1 1 270px; }
+.admin-brand img { display: block; width: 106px; height: 63px; object-fit: contain; flex: 0 0 auto; }
+.admin-brand div { min-width: 0; }
+.admin-brand strong { display: block; font-size: 15px; letter-spacing: 1.2px; }
+.admin-brand span, .admin-session { font-size: 12px; color: var(--workshop-muted); }
+.admin-session { flex-wrap: wrap; }
+.admin-session form { margin: 0; padding: 0; border: 0; }
+.admin-session button { margin: 0; }
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  padding: 0 clamp(16px, 4vw, 46px);
+  background: var(--workshop-panel);
+  border-bottom: 1px solid var(--workshop-line);
+}
+.admin-nav a { display: flex; align-items: center; min-height: 48px; padding: 10px 0; border-bottom: 3px solid transparent; text-decoration: none; }
+.admin-nav a[aria-current], .admin-nav a:hover { border-bottom-color: var(--workshop-brand); color: var(--workshop-accent); }
+.admin-main { width: min(1240px, 100%); min-width: 0; margin: 0 auto; padding: 28px clamp(12px, 3vw, 36px) 56px; }
+.admin-panel { min-width: 0; padding: clamp(16px, 3vw, 28px); background: var(--workshop-panel); border: 1px solid var(--workshop-line); border-radius: 12px; }
+.admin-login { max-width: 440px; margin: 24px auto; }
+.admin-workshop h1 { margin: 0 0 20px; font-size: 26px; line-height: 1.25; font-weight: 600; }
+.admin-workshop h2 { margin: 22px 0 12px; font-size: 20px; line-height: 1.3; font-weight: 600; }
+.admin-workshop h3 { font-size: 17px; }
+.admin-workshop p { margin: 12px 0; }
+.admin-workshop a { color: var(--workshop-accent); text-underline-offset: 3px; }
+.admin-workshop a:hover { color: #2f2117; }
+.section-heading { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; padding-bottom: 20px; }
+.section-heading h1 { margin: 0; }
+.admin-workshop .eyebrow { margin: 0 0 4px; color: var(--workshop-muted); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; }
+.admin-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.registry-list { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--workshop-line); }
+.registry-row { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 8px 0; border-bottom: 1px solid var(--workshop-line); }
+.registry-title { min-width: 0; font-size: 16px; font-weight: 600; }
+.empty-state { padding: 20px 0; color: var(--workshop-muted); }
+.admin-workshop form { min-width: 0; margin: 0 0 20px; }
+.admin-workshop fieldset, .admin-workshop section { min-width: 0; }
+.admin-workshop fieldset { min-inline-size: 0; margin: 20px 0; padding: 18px; border: 1px solid var(--workshop-line); border-radius: 8px; }
+.admin-workshop legend { padding: 0 6px; font-weight: 600; }
+.admin-workshop label { display: block; margin: 14px 0; font-weight: 500; }
+.admin-workshop input:not([type=hidden]):not([type=checkbox]):not([type=radio]),
+.admin-workshop select, .admin-workshop textarea {
+  display: block; width: 100%; max-width: 680px; min-width: 0; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid #bdb8ae; border-radius: 8px; background: #fff; color: var(--workshop-ink); font: inherit;
+}
+.admin-workshop textarea { min-height: 150px; resize: vertical; }
+.admin-workshop input[type=checkbox], .admin-workshop input[type=radio] { accent-color: var(--workshop-accent); }
+.admin-workshop button, .admin-workshop .button {
+  display: inline-flex; align-items: center; justify-content: center; max-width: 100%; min-height: 38px;
+  margin: 6px 4px 6px 0; padding: 8px 14px; border: 1px solid #a96d23; border-radius: 8px;
+  background: var(--workshop-brand); color: #332817; font: inherit; font-weight: 600; text-align: center;
+  text-decoration: none; white-space: normal; cursor: pointer; overflow-wrap: anywhere;
+}
+.admin-workshop button:disabled { opacity: .6; cursor: default; }
+.admin-workshop .quiet { border-color: #bdb8ae; background: var(--workshop-panel); color: var(--workshop-ink); }
+.admin-workshop .registry-edit { flex: 0 0 auto; min-height: 34px; margin: 0; padding: 6px 12px; }
+.admin-workshop .admin-session form { margin: 0; }
+.admin-workshop .admin-session button { margin: 0; }
+.editor-actions { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 18px 0; padding-bottom: 16px; border-bottom: 1px solid var(--workshop-line); }
+.admin-workshop .editor-actions p { margin: 0; }
+.editor-actions a { display: inline-flex; align-items: center; min-height: 44px; }
+.admin-workshop :is(a, button, input, select, textarea, summary, [tabindex], [contenteditable]):focus-visible { outline: 3px solid #985b15; outline-offset: 3px; }
+.admin-workshop [role=alert] { padding: 14px; border: 1px solid #d5a5a9; border-radius: 8px; background: #fff0f0; color: #7d2029; }
+.admin-workshop dl { display: grid; grid-template-columns: minmax(100px, 160px) minmax(0, 1fr); gap: 8px 16px; padding: 16px; margin: 18px 0; background: #f3f2ed; border-radius: 8px; }
+.admin-workshop dt { font-weight: 600; }
+.admin-workshop dd { min-width: 0; margin: 0; }
+.admin-workshop code, .admin-workshop pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-workshop img, .admin-workshop video, .admin-workshop svg { max-width: 100%; height: auto; }
+.admin-workshop .admin-brand img { height: 63px; }
+.admin-table-scroll { max-width: 100%; overflow-x: auto; margin: 20px 0; border: 1px solid var(--workshop-line); border-radius: 8px; }
+.admin-workshop table { width: 100%; border-collapse: collapse; text-align: left; }
+.admin-table-scroll > table { min-width: 640px; }
+.admin-workshop th, .admin-workshop td { padding: 12px; vertical-align: top; border-bottom: 1px solid var(--workshop-line); }
+.admin-workshop th { background: #f3f2ed; font-size: 12px; }
+.admin-workshop td a { display: inline-block; padding: 4px 0; }
+.admin-workshop tbody tr:last-child td { border-bottom: 0; }
+.admin-workshop [role=toolbar] { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.admin-workshop [role=toolbar] button { margin: 0; }
+.admin-workshop [data-rich-control] { margin: 24px 0; }
+.admin-workshop [data-rich-editor] { min-height: 160px; max-width: 100%; padding: 16px; overflow-x: auto; background: white; border: 1px solid #bdb8ae; border-radius: 8px; }
+.admin-workshop [data-rich-editor] > :first-child { margin-top: 0; }
+.admin-workshop [data-rich-editor] > :last-child { margin-bottom: 0; }
+@media (max-width: 560px) {
+  .admin-brand { flex-basis: 100%; gap: 12px; }
+  .admin-brand img { width: 86px; }
+  .admin-session { justify-content: space-between; width: 100%; }
+  .admin-nav { gap: 0 20px; }
+  .admin-main { padding-top: 16px; }
+  .admin-workshop h1 { font-size: 23px; }
+  .registry-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0; }
+  .admin-workshop .registry-edit { width: 100%; min-height: 44px; }
+  .admin-workshop button, .admin-workshop .button { min-height: 44px; }
+  .admin-workshop input:not([type=hidden]):not([type=checkbox]):not([type=radio]), .admin-workshop select { min-height: 44px; }
+  .admin-actions, .admin-actions .button { width: 100%; }
+  .admin-workshop fieldset { padding: 12px; }
+  .admin-workshop dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .admin-workshop dd { margin-bottom: 10px; }
+  .admin-workshop td a { min-height: 44px; }
+}
