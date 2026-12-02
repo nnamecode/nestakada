@@ -31,6 +31,9 @@ _PAGE_URL_PATH = re.compile(
 _PAGE_CREATE_PATH = "/manage/pages/new/"
 _PAGE_REORDER_PATH = "/manage/pages/reorder/"
 _PAGE_SAVE_MAX_BODY = 4_194_304
+_RICH_CHECK_PATH = re.compile(
+    r"\A/manage/pages/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/rich-check/\Z"
+)
 _STAFF_PASSWORD_PATH = re.compile(
     r"\A/manage/staff/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/password/\Z"
 )
@@ -116,6 +119,7 @@ class PrivateIngressMiddleware:
                 return response
         if request.method == "POST" and (
             _PAGE_SAVE_PATH.fullmatch(request.path_info)
+            or _RICH_CHECK_PATH.fullmatch(request.path_info)
             or _PAGE_PUBLICATION_PATH.fullmatch(request.path_info)
             or _PAGE_RENAME_PATH.fullmatch(request.path_info)
             or _PAGE_MOVE_PATH.fullmatch(request.path_info)
@@ -132,6 +136,7 @@ class PrivateIngressMiddleware:
                 not isinstance(length, str)
                 or not length.isascii()
                 or not length.isdecimal()
+                or len(length) > 7
                 or str(int(length)) != length
                 or int(length) > _PAGE_SAVE_MAX_BODY
             ):

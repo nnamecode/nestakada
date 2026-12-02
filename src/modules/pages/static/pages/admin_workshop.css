@@ -112,6 +112,79 @@
 .admin-workshop [data-rich-editor] { min-height: 160px; max-width: 100%; padding: 16px; overflow-x: auto; background: white; border: 1px solid #bdb8ae; border-radius: 8px; }
 .admin-workshop [data-rich-editor] > :first-child { margin-top: 0; }
 .admin-workshop [data-rich-editor] > :last-child { margin-bottom: 0; }
+.admin-workshop .rich-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; padding: 7px;
+  border: 1px solid var(--workshop-line); border-bottom: 0; border-radius: 8px 8px 0 0; background: #eeeee7;
+}
+.admin-workshop .rich-block-label { min-width: 0; max-width: 100%; margin: 0; }
+.admin-workshop .rich-toolbar select {
+  display: inline-block; width: 158px; max-width: 100%; min-height: 32px; margin: 0; padding: 5px 8px;
+  border: 1px solid #d8d4cc; border-radius: 5px; background: var(--workshop-panel); font-size: 13px;
+}
+.rich-tool-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rich-toolbar-group { display: flex; flex-wrap: wrap; gap: 2px; padding-left: 6px; border-left: 1px solid #d8d4cc; }
+/* AP09-FULL: two explicit open rows and an additional-tools section. */
+.admin-workshop .rich-toolbar-full { display: block; padding: 0; }
+.rich-toolbar-primary, .rich-toolbar-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px; min-width: 0; }
+.rich-toolbar-secondary { border-top: 1px solid #d8d4cc; background: #f4f3ee; }
+.admin-workshop .rich-toolbar-full .rich-text-button,
+.admin-workshop .rich-toolbar-full .rich-mode-buttons button,
+.admin-workshop .rich-toolbar-secondary > button,
+.admin-workshop .rich-toolbar-more button { width: auto; min-width: 32px; padding-inline: 8px; font-size: 13px; }
+.admin-workshop .rich-toolbar-full button[aria-pressed=true] { border-color: #c99b52; background: #fff3d8; color: #5e3a15; }
+.admin-workshop .rich-toolbar-full [data-rich-action=italic] { font-style: italic; }
+.admin-workshop .rich-toolbar-full [data-rich-action=underline] { text-decoration: underline; }
+.admin-workshop .rich-toolbar-full [data-rich-action=strike] { text-decoration: line-through; }
+.admin-workshop .rich-toolbar-full label { display: inline-flex; align-items: center; gap: 5px; margin: 0; max-width: 100%; font-size: 12px; font-weight: 400; }
+.admin-workshop .rich-toolbar-full input,
+.admin-workshop .rich-toolbar-full select { display: inline-block; margin: 0; min-height: 32px; padding: 5px 7px; border-radius: 5px; font-size: 13px; }
+.admin-workshop .rich-toolbar-full input[data-rich-format=size] { width: 56px; }
+.admin-workshop .rich-toolbar-full input[type=color] { display: inline-block; width: 34px; min-height: 30px; height: 30px; padding: 2px; cursor: pointer; }
+.admin-workshop .rich-toolbar-full .rich-font-label select { width: 136px; }
+.admin-workshop .rich-toolbar-full .rich-align-label select { width: 118px; }
+.admin-workshop .rich-toolbar-full .rich-link-label { flex: 1 1 170px; max-width: 260px; }
+.admin-workshop .rich-toolbar-full input[data-rich-link] { width: 100%; }
+.rich-toolbar-more { border-top: 1px solid #d8d4cc; background: #f8f7f3; }
+.rich-toolbar-more > summary { display: list-item; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.rich-toolbar-more-body { padding: 2px 9px 9px; }
+.rich-margin-controls, .rich-table-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.rich-table-controls { margin-top: 9px; padding-top: 9px; border-top: 1px solid #dedbd4; }
+.admin-workshop .rich-margin-controls input,
+.admin-workshop .rich-toolbar-full input[data-rich-table-padding] { width: 48px; }
+.admin-workshop [data-rich-editor]:has(.rich-visual) { padding: 0; }
+.rich-editor-surface { min-height: 280px; padding: 16px; outline: none; line-height: 1.75; overflow-wrap: anywhere; }
+.rich-editor-surface > :first-child { margin-top: 0; }
+.rich-editor-surface > :last-child { margin-bottom: 0; }
+.rich-editor-surface p:empty::after { content: "\200b"; }
+.rich-editor-surface :is(ul,ol) { padding-left: 26px; }
+.rich-editor-surface .ProseMirror-selectednode { outline: 2px solid #bc812c; outline-offset: 3px; }
+.rich-table-scroll, .rich-opaque { max-width: 100%; min-width: 0; overflow-x: auto; }
+.admin-workshop .rich-opaque { margin: 14px 0; padding: 9px; border: 1px dashed #c5bcae; background: #faf9f5; }
+.admin-workshop .rich-opaque-note { margin: 8px 0 0; padding: 6px; color: #70685c; font: 12px/1.5 Inter,Arial,sans-serif; }
+.rich-editor-surface table { table-layout: auto; }
+.rich-editor-surface :is(th,td) { min-width: 50px; border: 1px solid #c7c1b6; }
+.admin-workshop .rich-editor-status { min-height: 20px; margin: 6px 0; color: #62594c; font-size: 13px; }
+.admin-workshop .rich-editor-status[data-error="1"] { color: #8c2731; }
+.rich-html-panel, .rich-table-text-panel { padding: 16px; border: 1px solid #c6bca9; border-top: 0; border-radius: 0 0 8px 8px; background: #faf8f1; }
+.admin-workshop .rich-html-source,
+.admin-workshop .rich-bridge-source { width: 100%; max-width: none; min-height: 320px; margin: 8px 0; font: 13px/1.65 Consolas,"Courier New",monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-workshop .rich-bridge-source { min-height: 110px; font: inherit; }
+.admin-workshop .rich-panel-button { min-height: 38px; margin: 6px 6px 0 0; padding: 8px 12px; border-color: #c9c0af; background: #fffdf8; color: #493c2b; font-size: 13px; }
+.admin-workshop .rich-panel-button:hover { background: #fff0d3; }
+.rich-panel-note { font-size: 13px; line-height: 1.6; color: #62594c; }
+.rich-panel-heading { font-weight: 600; }
+.rich-html-review { margin-top: 16px; padding: 12px; background: white; border: 1px solid #ded7c9; border-radius: 6px; }
+.admin-workshop .rich-html-result { max-height: 350px; overflow: auto; padding: 10px; background: #f4f2ec; font-size: 12px; }
+.admin-workshop [data-rich-control] [hidden] { display: none !important; }
+.admin-workshop .rich-toolbar button {
+  width: 32px; min-height: 32px; margin: 0; padding: 6px; border: 1px solid transparent; border-radius: 5px;
+  background: transparent; color: var(--workshop-ink); font-weight: 400;
+}
+.admin-workshop .rich-toolbar button:hover { border-color: #d8d4cc; background: var(--workshop-accent-bg); }
+.admin-workshop .rich-toolbar svg { display: block; width: 18px; height: 18px; flex: 0 0 auto; }
+.admin-workshop .rich-toolbar + [data-rich-editor] {
+  min-height: 280px; border-color: var(--workshop-line); border-radius: 0 0 8px 8px; line-height: 1.75;
+}
 @media (max-width: 560px) {
   .admin-brand { flex-basis: 100%; gap: 12px; }
   .admin-brand img { width: 86px; }
@@ -128,4 +201,21 @@
   .admin-workshop dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .admin-workshop dd { margin-bottom: 10px; }
   .admin-workshop td a { min-height: 44px; }
+  .admin-workshop .rich-toolbar button { width: 44px; min-height: 44px; }
+  .admin-workshop .rich-toolbar select { min-height: 44px; font-size: 14px; }
+  .admin-workshop .rich-toolbar-full input,
+  .admin-workshop .rich-toolbar-full select,
+  .admin-workshop .rich-toolbar-full button,
+  .admin-workshop .rich-panel-button { min-height: 44px; }
+  .admin-workshop .rich-toolbar-full input[type=color] { width: 44px; height: 44px; }
+  .admin-workshop .rich-toolbar-full .rich-text-button,
+  .admin-workshop .rich-toolbar-full .rich-mode-buttons button,
+  .admin-workshop .rich-toolbar-secondary > button,
+  .admin-workshop .rich-toolbar-more button { width: auto; min-width: 44px; }
+  .rich-toolbar-primary, .rich-toolbar-secondary { gap: 7px; padding: 7px; }
+  .rich-toolbar-group { max-width: 100%; }
+  .admin-workshop .rich-toolbar-full .rich-link-label { flex-basis: 100%; max-width: none; }
+  .rich-html-panel, .rich-table-text-panel { padding: 12px; }
+  .rich-editor-surface { padding: 12px; }
+  .admin-workshop .rich-toolbar + [data-rich-editor] { padding: 12px; }
 }

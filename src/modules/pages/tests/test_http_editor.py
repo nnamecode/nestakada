@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import uuid
+from html.parser import HTMLParser
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -23,6 +24,49 @@ from ..models import Page, PageContent, PageGrant, PageKind, Route, RouteMode, R
 
 
 User = get_user_model()
+
+
+class ToolbarProjection(HTMLParser):
+    """Inspect actual rendered controls, excluding the rest of the form."""
+
+    def __init__(self):
+        super().__init__()
+        self.toolbars = []
+        self.depth = 0
+        self.block_select = False
+        self.button = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get("role") == "toolbar":
+            self.toolbars.append({"buttons": [], "blocks": [], "formats": [], "modes": []})
+            self.depth = 1
+        elif self.depth:
+            if tag not in {"input", "br", "hr", "img", "meta", "link"}:
+                self.depth += 1
+            if tag == "button":
+                self.button = {**attrs, "text": ""}
+                self.toolbars[-1]["buttons"].append(self.button)
+                if "data-rich-mode" in attrs:
+                    self.toolbars[-1]["modes"].append(attrs["data-rich-mode"])
+            if tag == "select" and "data-rich-block" in attrs:
+                self.block_select = True
+            if "data-rich-format" in attrs:
+                self.toolbars[-1]["formats"].append(attrs["data-rich-format"])
+            elif tag == "option" and self.block_select:
+                self.toolbars[-1]["blocks"].append(attrs.get("value"))
+
+    def handle_endtag(self, tag):
+        if self.depth:
+            self.depth -= 1
+            if tag == "select":
+                self.block_select = False
+            if tag == "button":
+                self.button = None
+
+    def handle_data(self, data):
+        if self.button is not None:
+            self.button["text"] += data
 
 
 def payload(*, intro: str = "<p>Intro</p>", body: str = "<p>Body</p>") -> dict:
@@ -903,6 +947,38 @@ class TypedEditorHttpTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 actual = {control.name for control in response.context["rich_controls"]}
                 self.assertEqual(actual, RICH_BY_KIND.get(kind, set()))
+
+    def test_owner_and_employee_toolbars_keep_exact_actions_and_accessible_names(self):
+        expected_buttons = {
+            "bold", "italic", "underline", "strike", "subscript", "superscript",
+            "bulletList", "orderedList", "clearFormatting", "undo", "redo",
+            "transparent", "link", "removeLink", "tableInsert", "tableAddRow",
+            "tableDeleteRow", "tableAddColumn", "tableDeleteColumn", "tableDelete",
+            "tablePadding", "tableText",
+        }
+        for actor in (self.owner, self.employee):
+            with self.subTest(role=actor.role):
+                response = self._get(self._client(actor))
+                self.assertEqual(response.status_code, 200)
+                projection = ToolbarProjection()
+                projection.feed(response.content.decode())
+                self.assertEqual(len(projection.toolbars), 2)
+                for toolbar in projection.toolbars:
+                    expected_blocks = (["p", "h1", "h2", "h3", "blockquote"]
+                                       if actor.role == StaffRole.OWNER else ["p", "h2", "h3", "blockquote"])
+                    self.assertEqual(toolbar["blocks"], expected_blocks)
+                    self.assertEqual({button["data-rich-action"] for button in toolbar["buttons"]
+                                      if "data-rich-action" in button}, expected_buttons)
+                    self.assertEqual(set(toolbar["formats"]), {"font", "size", "fg", "bg", "align", "mt", "mr", "mb", "ml"})
+                    self.assertEqual(toolbar["modes"], ["visual", "html"])
+                    for button in toolbar["buttons"]:
+                        self.assertEqual(button["type"], "button")
+                        self.assertTrue(button.get("aria-label") or button["text"].strip())
+                        if "title" in button:
+                            self.assertEqual(button["title"], button["aria-label"])
+                self.assertContains(response, 'name="rich.intro.changed"', count=1)
+                self.assertContains(response, 'name="rich.body.changed"', count=1)
+                self.assertNotContains(response, 'data-action="source"')
 
     def test_employee_dom_contains_only_header_and_granted_rich_fields(self):
         response = self._get(self._client(self.employee))

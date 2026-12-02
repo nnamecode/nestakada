@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 import uuid
 from typing import Any
@@ -13,7 +14,7 @@ from django.core.exceptions import (
 )
 from django.db import transaction
 from django.db.models import Prefetch
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -57,6 +58,13 @@ from .grants import (
     set_page_grant,
 )
 from .models import Page, PageGrant, PageKind, Route, RouteMode, RouteOutcome, SiteSettings
+from .content import ContentValidationError, validate_payload
+from .rich_format import (
+    RichFormatError,
+    compile_rich_styles,
+    normalize_rich_source,
+    protected_h1_unchanged,
+)
 from .site_settings import SiteSettingsCommandError, update_site_settings
 from .staff import (
     StaffLifecycleError,
@@ -147,12 +155,20 @@ def page_editor_view(request: HttpRequest, page_id: uuid.UUID) -> HttpResponse:
     except EditorProjectionError as exc:
         return _projection_error(exc)
     fields = snapshot.content.current_payload["fields"]
+    fragments = [fields[name] for name in snapshot.rich_names]
+    if snapshot.can_edit_action_copy:
+        fragments.extend(item["body"] for item in fields["actions"])
+    try:
+        rich_styles = compile_rich_styles(fragments)
+    except RichFormatError:
+        return HttpResponse("PRIVATE_DATA_UNAVAILABLE", status=503, content_type="text/plain")
     can_save = (
         request.staff_actor.role == StaffRole.OWNER
         or bool(snapshot.rich_names)
         or snapshot.can_edit_prices
     )
     context = {
+        "rich_styles": rich_styles,
         "page": snapshot.page,
         "primary_path": snapshot.primary_path,
         "generation": snapshot.content.generation,
@@ -195,6 +211,62 @@ def _single(post: Any, key: str) -> str:
     if len(values) != 1:
         raise ValueError("wire")
     return values[0]
+
+
+@require_POST
+@staff_session_required
+def rich_check_view(request: HttpRequest, page_id: uuid.UUID) -> HttpResponse:
+    """Validate one source candidate without mutating content or granting Save authority."""
+    def refusal(code: str, status: int = 400) -> JsonResponse:
+        response = JsonResponse({"code": code}, status=status)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    if request.content_type != "application/x-www-form-urlencoded":
+        return refusal("INVALID_RICH_SOURCE")
+    try:
+        post = request.POST
+        if set(post) != {"field", "source", "base_generation", "base_current_hash", "csrfmiddlewaretoken"}:
+            return refusal("INVALID_RICH_SOURCE")
+        values = {key: _single(post, key) for key in post}
+        snapshot = load_editor_snapshot(actor=request.staff_actor, page_id=page_id)
+        if (values["base_generation"] != str(snapshot.content.generation)
+                or values["base_current_hash"] != snapshot.content.current_hash):
+            return refusal("STALE_RICH_SOURCE", 409)
+        source = values["source"]
+        if len(source.encode("utf-8")) > 1_048_576:
+            return refusal("INVALID_RICH_SOURCE")
+        candidate = copy.deepcopy(snapshot.content.current_payload)
+        fields = candidate["fields"]
+        key = values["field"]
+        name = key.removeprefix("rich.")
+        action_match = re.fullmatch(r"actions\.(0|[1-9][0-9]{0,2})\.body", key)
+        if key == "rich." + name and name in snapshot.rich_names:
+            current = fields[name]
+            canonical = normalize_rich_source(source)
+            fields[name] = canonical
+        elif action_match and snapshot.can_edit_action_copy:
+            index = int(action_match.group(1))
+            if index >= len(fields["actions"]):
+                return refusal("FORBIDDEN", 403)
+            current = fields["actions"][index]["body"]
+            canonical = normalize_rich_source(source)
+            fields["actions"][index]["body"] = canonical
+        else:
+            return refusal("FORBIDDEN", 403)
+        if (request.staff_actor.role != StaffRole.OWNER
+                and not protected_h1_unchanged(current, canonical)):
+            return refusal("PROTECTED_H1", 403)
+        validate_payload(candidate, snapshot.page.kind)
+    except EditorProjectionError as exc:
+        return refusal("FORBIDDEN" if exc.code == "FORBIDDEN" else "RICH_SOURCE_UNAVAILABLE",
+                       403 if exc.code == "FORBIDDEN" else 503)
+    except (RichFormatError, ContentValidationError, ValueError, UnicodeError,
+            RequestDataTooBig, TooManyFieldsSent, SuspiciousOperation):
+        return refusal("INVALID_RICH_SOURCE")
+    response = JsonResponse({"canonical": canonical, "normalized": canonical != source})
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _canonical_create_uuid(value: str) -> uuid.UUID:

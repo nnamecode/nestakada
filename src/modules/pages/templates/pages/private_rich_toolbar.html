@@ -1,0 +1,73 @@
+<div class="rich-toolbar rich-toolbar-full" role="toolbar" aria-label="Форматирование {{ toolbar_label }}">
+  <div class="rich-toolbar-primary">
+    <label class="rich-block-label"><span class="rich-tool-label">Стиль текста: {{ toolbar_label }}</span>
+      <select data-rich-block disabled>
+        <option value="p">Обычный текст</option>
+        {% if is_owner %}<option value="h1">Заголовок H1</option>{% endif %}
+        <option value="h2">Заголовок H2</option><option value="h3">Заголовок H3</option>
+        <option value="blockquote">Цитата</option>
+      </select>
+    </label>
+    <div class="rich-toolbar-group" role="group" aria-label="Начертание">
+      {% include "pages/private_rich_button.html" with rich_action="bold" label="Полужирный" symbol="Ж" %}
+      {% include "pages/private_rich_button.html" with rich_action="italic" label="Курсив" symbol="К" %}
+      {% include "pages/private_rich_button.html" with rich_action="underline" label="Подчеркнуть" symbol="П" %}
+      {% include "pages/private_rich_button.html" with rich_action="strike" label="Зачеркнуть" symbol="S" %}
+      {% include "pages/private_rich_button.html" with rich_action="subscript" label="Нижний индекс" symbol="x₂" %}
+      {% include "pages/private_rich_button.html" with rich_action="superscript" label="Верхний индекс" symbol="x²" %}
+    </div>
+    <div class="rich-toolbar-group" role="group" aria-label="Списки и очистка">
+      {% include "pages/private_rich_button.html" with rich_action="bulletList" label="Маркированный список" symbol="•" %}
+      {% include "pages/private_rich_button.html" with rich_action="orderedList" label="Нумерованный список" symbol="1." %}
+      {% include "pages/private_rich_button.html" with rich_action="clearFormatting" label="Убрать оформление" symbol="Очистить" %}
+    </div>
+    <div class="rich-toolbar-group" role="group" aria-label="Локальная история">
+      {% include "pages/private_rich_button.html" with rich_action="undo" label="Отменить ввод в этом поле" symbol="↶" %}
+      {% include "pages/private_rich_button.html" with rich_action="redo" label="Повторить ввод в этом поле" symbol="↷" %}
+    </div>
+    <div class="rich-toolbar-group rich-mode-buttons" role="group" aria-label="Режим редактора">
+      <button type="button" disabled data-rich-mode="visual" aria-pressed="true">Визуально</button>
+      <button type="button" disabled data-rich-mode="html" aria-pressed="false">HTML</button>
+    </div>
+  </div>
+  <div class="rich-toolbar-secondary">
+    <label class="rich-font-label"><span class="rich-tool-label">Шрифт</span>
+      <select data-rich-format="font" disabled>
+        <option value="inter">Inter</option><option value="oswald">Oswald</option><option value="arial">Arial</option>
+        <option value="georgia">Georgia</option><option value="times-new-roman">Times New Roman</option><option value="courier-new">Courier New</option>
+      </select>
+    </label>
+    <label class="rich-number-label">px <input type="text" inputmode="decimal" maxlength="16" value="14" data-rich-format="size" aria-label="Размер текста, от 8 до 72 px" disabled></label>
+    <label class="rich-color-label">Текст <input type="color" value="#222222" data-rich-format="fg" aria-label="Цвет текста" disabled></label>
+    <label class="rich-color-label">Фон <input type="color" value="#ffffff" data-rich-format="bg" aria-label="Цвет подложки текста" disabled></label>
+    <button type="button" data-rich-action="transparent" disabled>Без фона</button>
+    <label class="rich-align-label"><span class="rich-tool-label">Выравнивание</span>
+      <select data-rich-format="align" disabled><option value="left">Слева</option><option value="center">По центру</option><option value="right">Справа</option><option value="justify">По ширине</option></select>
+    </label>
+    <label class="rich-link-label"><span class="rich-tool-label">Адрес ссылки</span><input type="text" maxlength="2048" placeholder="Адрес ссылки" data-rich-link disabled></label>
+    {% include "pages/private_rich_button.html" with rich_action="link" label="Добавить ссылку к выделенному тексту" symbol="Ссылка" %}
+    {% include "pages/private_rich_button.html" with rich_action="removeLink" label="Убрать ссылку" symbol="× ссылка" %}
+  </div>
+  <details class="rich-toolbar-more">
+    <summary>Дополнительно</summary>
+    <div class="rich-toolbar-more-body">
+      <div class="rich-margin-controls" role="group" aria-label="Отступы блока">
+        <label>Сверху, px <input type="text" inputmode="numeric" maxlength="2" value="0" data-rich-format="mt" disabled></label>
+        <label>Справа, px <input type="text" inputmode="numeric" maxlength="2" value="0" data-rich-format="mr" disabled></label>
+        <label>Снизу, px <input type="text" inputmode="numeric" maxlength="2" value="0" data-rich-format="mb" disabled></label>
+        <label>Слева, px <input type="text" inputmode="numeric" maxlength="2" value="0" data-rich-format="ml" disabled></label>
+      </div>
+      <div class="rich-table-controls" role="group" aria-label="Таблицы">
+        <button type="button" data-rich-action="tableInsert" disabled>Таблица</button>
+        <button type="button" data-rich-action="tableAddRow" disabled>+ строка</button>
+        <button type="button" data-rich-action="tableDeleteRow" disabled>− строка</button>
+        <button type="button" data-rich-action="tableAddColumn" disabled>+ столбец</button>
+        <button type="button" data-rich-action="tableDeleteColumn" disabled>− столбец</button>
+        <button type="button" data-rich-action="tableDelete" disabled>Удалить таблицу</button>
+        <label>Ячейки, px <input type="text" inputmode="numeric" maxlength="2" value="4" data-rich-table-padding disabled></label>
+        <button type="button" data-rich-action="tablePadding" disabled>Применить</button>
+        <button type="button" data-rich-action="tableText" disabled>Текст ячейки</button>
+      </div>
+    </div>
+  </details>
+</div>

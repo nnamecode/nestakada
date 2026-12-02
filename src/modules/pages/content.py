@@ -6,11 +6,17 @@ import re
 import unicodedata
 import uuid
 from decimal import Decimal, InvalidOperation
-from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-import nh3
+from .rich_format import (
+    ATTRIBUTES as RICH_ATTRIBUTES,
+    MAX_ATOMS,
+    TAGS as RICH_TAGS,
+    RichFacts,
+    RichFormatError,
+    validate_rich_fragment,
+)
 
 class ContentValidationError(ValueError):
     """A closed pages-owned content contract violation."""
@@ -22,10 +28,6 @@ class ContentValidationError(ValueError):
 
 
 MIB = 1_048_576
-RICH_TAGS = {"p", "br", "h2", "h3", "blockquote", "ul", "ol", "li", "strong", "em",
-             "u", "s", "sub", "sup", "a", "table", "caption", "thead", "tbody", "tr", "th", "td"}
-RICH_ATTRIBUTES = {"a": {"href", "title"}, "th": {"rowspan", "colspan", "scope"},
-                   "td": {"rowspan", "colspan"}}
 BASE = {"seo", "heading"}
 FIELD_SETS = {
     "home": BASE | {"lead", "service_refs", "process_steps", "about", "brand_refs", "review_refs", "contact_text", "media"},
@@ -165,54 +167,16 @@ def _validate_legacy_partner_url(value: Any, code: str) -> str:
     return validated
 
 
-class _RichInspector(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.depth = 0
-        self.nodes = 0
-        self.visible = 0
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.nodes += 1
-        if tag != "br": self.depth += 1
-        if self.depth > 32 or self.nodes > 20_000: raise ContentValidationError("rich-shape")
-        values = dict(attrs)
-        if tag == "a" and "href" in values:
-            href = values["href"]
-            if href is None: raise ContentValidationError("rich-href")
-            validate_https(href, "rich-href") if href.startswith("https://") else _internal(href, "rich-href")
-        if tag == "a" and "title" in values:
-            _plain(values["title"], 500, "rich-title", empty=True)
-        for name in ("rowspan", "colspan"):
-            if name in values and re.fullmatch(r"(?:[1-9]|[1-9][0-9]|100)", values[name] or "") is None:
-                raise ContentValidationError("rich-table-attribute")
-        if "scope" in values and values["scope"] not in {"row", "col"}: raise ContentValidationError("rich-table-attribute")
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs); self.depth -= 1
-
-    def handle_endtag(self, tag: str) -> None:
-        self.depth -= 1
-        if self.depth < 0: raise ContentValidationError("rich-shape")
-
-    def handle_data(self, data: str) -> None:
-        if data:
-            self.nodes += 1
-            if self.nodes > 20_000: raise ContentValidationError("rich-shape")
-        self.visible += len(data)
+def _rich_facts(value: Any) -> RichFacts:
+    try:
+        return validate_rich_fragment(value)
+    except RichFormatError as exc:
+        raise ContentValidationError(exc.code) from None
 
 
 def _rich(value: Any) -> tuple[int, int]:
-    value = _plain(value, MIB, "rich", empty=True)
-    if len(value.encode("utf-8")) > MIB: raise ContentValidationError("rich-bytes")
-    cleaned = nh3.clean(value, tags=RICH_TAGS, attributes=RICH_ATTRIBUTES,
-                        url_schemes={"https"}, link_rel=None, strip_comments=True)
-    if cleaned != value or nh3.clean(cleaned, tags=RICH_TAGS, attributes=RICH_ATTRIBUTES,
-                                     url_schemes={"https"}, link_rel=None, strip_comments=True) != cleaned:
-        raise ContentValidationError("rich-noncanonical")
-    inspector = _RichInspector(); inspector.feed(value); inspector.close()
-    if inspector.depth != 0: raise ContentValidationError("rich-shape")
-    return inspector.visible, inspector.nodes
+    facts = _rich_facts(value)
+    return facts.visible, facts.nodes
 
 
 def _uuid_list(value: Any, cap: int, code: str) -> list[str]:
@@ -475,8 +439,11 @@ def validate_payload(payload: Any, expected_kind: str) -> dict[str, list[str]]:
     if not isinstance(seo["allow_index"], bool): raise ContentValidationError("payload-index")
     heading = _closed(fields["heading"], {"h1"}, "payload-heading"); _plain(heading["h1"], 255, "payload-h1")
     visible = nodes = 0
+    format_atoms: set[tuple[str, str]] = set()
     for field in RICH_BY_KIND.get(expected_kind, set()):
-        field_visible, field_nodes = _rich(fields[field]); visible += field_visible; nodes += field_nodes
+        facts = _rich_facts(fields[field]); visible += facts.visible; nodes += facts.nodes
+        format_atoms.update(facts.atoms)
+        if len(format_atoms) > MAX_ATOMS: raise ContentValidationError("rich-format-atoms")
     for field, cap in (("service_refs", 12), ("brand_refs", 20), ("review_refs", 12)):
         if field in fields: _uuid_list(fields[field], cap, f"payload-{field}")
     if "process_steps" in fields:
@@ -489,7 +456,9 @@ def validate_payload(payload: Any, expected_kind: str) -> dict[str, list[str]]:
         for action in fields["actions"]:
             action = _closed(action, {"title", "body", "internal_url"}, "payload-action")
             _plain(action["title"], 500, "payload-action")
-            action_visible, action_nodes = _rich(action["body"]); visible += action_visible; nodes += action_nodes
+            facts = _rich_facts(action["body"]); visible += facts.visible; nodes += facts.nodes
+            format_atoms.update(facts.atoms)
+            if len(format_atoms) > MAX_ATOMS: raise ContentValidationError("rich-format-atoms")
             _internal(action["internal_url"], "payload-action")
     if "reviews" in fields:
         if not isinstance(fields["reviews"], list) or len(fields["reviews"]) > 32: raise ContentValidationError("payload-reviews")

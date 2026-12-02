@@ -14,6 +14,7 @@ from modules.service_requests.api import form_projection
 from modules.media.api import MediaUsageError, project_public_site_logo
 
 from .models import PageKind, SiteSettings
+from .rich_format import RichFormatError, compile_rich_styles
 from .service_layout import EARLY_PRICE_TARGETS, PRICE_THREE_COLUMN_TARGETS, render_service_body
 from .public import (
     PublicBlank,
@@ -361,7 +362,15 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
         is_reviews = isinstance(document, PublicReviewsDocument)
         is_contacts = isinstance(document, PublicContactsDocument)
         is_legacy_empty = isinstance(document, PublicEmptyDocument)
+        rich_fragments = [
+            value for name in ("intro", "body", "lead", "about", "contact_text")
+            if isinstance(value := getattr(document, name, None), str)
+        ]
+        if is_actions:
+            rich_fragments.extend(card.body for card in document.cards)
+        rich_styles = compile_rich_styles(rich_fragments)
         context = {
+            "rich_styles": rich_styles,
             "shell": shell,
             "document": document,
             "canonical_target": document.primary_target,
@@ -446,9 +455,9 @@ def public_page_view(request: HttpRequest) -> HttpResponse:
             else "pages/public_legacy.html"
         )
         html = render_to_string(template, context, request=request)
-    except (MediaUsageError, PublicHttpError, PublicReadError, DatabaseError):
+    except (MediaUsageError, PublicHttpError, PublicReadError, DatabaseError, RichFormatError):
         return _constant("UNAVAILABLE", 503)
     response = HttpResponse(b"" if request.method == "HEAD" else html, content_type="text/html; charset=utf-8")
-    response["Cache-Control"] = "public, max-age=0, must-revalidate"
+    response["Cache-Control"] = "no-store" if rich_styles else "public, max-age=0, must-revalidate"
     response["X-Content-Type-Options"] = "nosniff"
     return response

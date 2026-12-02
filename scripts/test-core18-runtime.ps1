@@ -4,14 +4,16 @@ param(
     [switch]$Core20AuditConfirmation,
     [switch]$Core20WorkflowConfirmation,
     [switch]$Core20ContactsGalleryDiagnostic,
-    [switch]$AdminWorkshopConfirmation
+    [switch]$AdminWorkshopConfirmation,
+    [switch]$FullRichEditorConfirmation,
+    [string]$FullRichBuildToken = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if (@($Core20HomeDiagnostic, $Core20AuditConfirmation, $Core20WorkflowConfirmation, $Core20ContactsGalleryDiagnostic, $AdminWorkshopConfirmation | Where-Object { $_ }).Count -gt 1) { throw 'CORE18_MODE_INVALID' }
-$scope = if ($Core20HomeDiagnostic) { 'core20-home-diagnostic-20261129' } elseif ($Core20AuditConfirmation) { 'core20-audit-confirmation-20261129' } elseif ($Core20WorkflowConfirmation) { 'core20-workflow-confirmation-20261129' } elseif ($Core20ContactsGalleryDiagnostic) { 'core20-contacts-gallery-20261130' } elseif ($AdminWorkshopConfirmation) { 'admin-workshop-confirmation-20261201' } else { 'core18-runtime-20261125' }
+if (@($Core20HomeDiagnostic, $Core20AuditConfirmation, $Core20WorkflowConfirmation, $Core20ContactsGalleryDiagnostic, $AdminWorkshopConfirmation, $FullRichEditorConfirmation | Where-Object { $_ }).Count -gt 1) { throw 'CORE18_MODE_INVALID' }
+$scope = if ($FullRichEditorConfirmation) { 'full-rich-editor-confirmation-20261201' } elseif ($Core20HomeDiagnostic) { 'core20-home-diagnostic-20261129' } elseif ($Core20AuditConfirmation) { 'core20-audit-confirmation-20261129' } elseif ($Core20WorkflowConfirmation) { 'core20-workflow-confirmation-20261129' } elseif ($Core20ContactsGalleryDiagnostic) { 'core20-contacts-gallery-20261130' } elseif ($AdminWorkshopConfirmation) { 'admin-workshop-confirmation-20261201' } else { 'core18-runtime-20261125' }
 $runToken = [guid]::NewGuid().ToString('N')
 $resourcePrefix = "nestakada-$scope"
 $network = "$resourcePrefix-net"
@@ -24,10 +26,64 @@ $tools = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\tools')).Path
 $generationTool = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\tools\rebuild7_generation.py')).Path
 $foundationRequirements = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\environment\foundation\requirements.lock')).Path
 $editorRequirements = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\environment\editor-package\requirements.lock')).Path
-$publicNginx = if ($Core20AuditConfirmation -or $Core20WorkflowConfirmation) {
+$publicNginx = if ($Core20AuditConfirmation -or $Core20WorkflowConfirmation -or $FullRichEditorConfirmation) {
     (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\environment\rebuild5-preview\nginx.conf')).Path
 } else { $null }
 $ownedApps = [Collections.Generic.List[object]]::new()
+$fullRichBuildDirectory = $null
+function Assert-FullEditorFile([string]$Path) {
+    $boundary = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $absolute = [IO.Path]::GetFullPath($Path)
+    if (-not $absolute.StartsWith($boundary + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'FULL_EDITOR_ARTIFACT_PATH'
+    }
+    $current = $absolute
+    while ($true) {
+        $item = Get-Item -LiteralPath $current -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'FULL_EDITOR_ARTIFACT_LINK' }
+        if ($current -eq $absolute -and ($item.PSIsContainer -or $item.Length -gt 8388608)) { throw 'FULL_EDITOR_ARTIFACT_SIZE' }
+        if ($current -eq $boundary) { break }
+        $current = [IO.Path]::GetDirectoryName($current)
+    }
+}
+if ($FullRichEditorConfirmation) {
+    if ($FullRichBuildToken -cnotmatch '^[0-9a-f]{32}$') { throw 'FULL_EDITOR_BUILD_TOKEN_REQUIRED' }
+    $fullRichBuildDirectory = Join-Path $PSScriptRoot "..\work\full-editor-build\$FullRichBuildToken"
+    $fullRichBuildDirectory = [IO.Path]::GetFullPath($fullRichBuildDirectory)
+    Assert-FullEditorFile (Join-Path $fullRichBuildDirectory 'result.json')
+    Assert-FullEditorFile (Join-Path $fullRichBuildDirectory 'wrapper-result.json')
+    $buildResult = Get-Content -LiteralPath (Join-Path $fullRichBuildDirectory 'result.json') -Raw | ConvertFrom-Json
+    $buildWrapper = Get-Content -LiteralPath (Join-Path $fullRichBuildDirectory 'wrapper-result.json') -Raw | ConvertFrom-Json
+    if ($buildResult.status -cne 'PASS' -or $buildWrapper.status -cne 'PASS' -or
+        $buildResult.runToken -cne $FullRichBuildToken -or $buildWrapper.runToken -cne $FullRichBuildToken -or
+        $buildWrapper.sourcePostAudit -cne 'PASS' -or
+        $buildWrapper.cleanup -cne 'containers=0/networks=0/volumes=0/tmpfs=destroyed') {
+        throw 'FULL_EDITOR_BUILD_PROOF_REQUIRED'
+    }
+    foreach ($artifactName in @('full_editor.bundle.js', 'full_editor.licenses.json', 'full_editor.tests.bundle.js')) {
+        $records = @($buildResult.outputs | Where-Object path -CEQ $artifactName)
+        if ($records.Count -ne 1 -or $records[0].sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'FULL_EDITOR_BUILD_OUTPUT_REQUIRED' }
+        $artifactPath = Join-Path $fullRichBuildDirectory $artifactName
+        Assert-FullEditorFile $artifactPath
+        if ((Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $records[0].sha256) { throw 'FULL_EDITOR_BUILD_OUTPUT_DRIFT' }
+        if ($artifactName -ne 'full_editor.tests.bundle.js') {
+            $installedPath = Join-Path $source ('modules\pages\static\pages\' + $artifactName)
+            Assert-FullEditorFile $installedPath
+            if ((Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $records[0].sha256) { throw 'FULL_EDITOR_SOURCE_BUNDLE_DRIFT' }
+        }
+    }
+    $expectedSources = @('full_editor_entry.mjs', 'full_editor_core.mjs', 'rich_profile.mjs', 'rich_history.mjs', 'table_editor.mjs', 'rich_source_metadata.mjs', 'full_editor_history.test.mjs')
+    if ($buildResult.source.Count -ne 7 -or @($buildResult.source.path | Select-Object -Unique).Count -ne 7 -or
+        @(Compare-Object -ReferenceObject $expectedSources -DifferenceObject $buildResult.source.path -CaseSensitive).Count -ne 0) {
+        throw 'FULL_EDITOR_BUILD_SOURCE_SET'
+    }
+    foreach ($input in $buildResult.source) {
+        if ($input.path -cnotmatch '^(full_editor_entry|full_editor_core|rich_profile|rich_history|table_editor|rich_source_metadata|full_editor_history\.test)\.mjs$') { throw 'FULL_EDITOR_BUILD_INPUT' }
+        $inputPath = Join-Path $source ('modules\pages\static\pages\' + $input.path)
+        Assert-FullEditorFile $inputPath
+        if ((Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $input.sha256) { throw 'FULL_EDITOR_BUILD_INPUT_DRIFT' }
+    }
+} elseif ($FullRichBuildToken) { throw 'FULL_EDITOR_BUILD_TOKEN_MODE' }
 
 function Invoke-DockerBounded {
     param([Parameter(Mandatory)][string[]]$Arguments)
@@ -149,11 +205,12 @@ function Assert-CleanScope {
 function Invoke-App {
     param(
         [Parameter(Mandatory)][string[]]$Command,
-        [ValidateRange(1,600)][int]$TimeoutSeconds = 300
+        [ValidateRange(1,600)][int]$TimeoutSeconds = 300,
+        [switch]$FullEditorFixture
     )
     $name = 'nestakada-core18-runtime-' + [guid]::NewGuid().ToString('N')
     $arguments = @(
-        'create', '--name', $name, '--label', "nestakada.run=$runToken",
+        'create', '--pull', 'never', '--name', $name, '--label', "nestakada.run=$runToken",
         '--label', "nestakada.scope=$scope", '--network', $network,
         '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
         '--user', '10001:10001', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=256m,uid=10001,gid=10001,mode=1777',
@@ -170,14 +227,96 @@ function Invoke-App {
         '--env', 'ESTAKADA_DB_HOST=core18-db', '--env', 'ESTAKADA_DB_PORT=5432',
         '--env', 'ESTAKADA_DB_SSLROOTCERT=/tmp/unused-ca', '--env', 'ESTAKADA_SERVICE_REQUESTS_ENABLED=false'
     )
-    if ($Core20AuditConfirmation -or $Core20WorkflowConfirmation) {
+    if ($Core20AuditConfirmation -or $Core20WorkflowConfirmation -or $FullRichEditorConfirmation) {
         $arguments += @('--mount', "type=bind,source=$publicNginx,target=/project/environment/rebuild5-preview/nginx.conf,readonly")
     }
+    if ($FullEditorFixture) {
+        if (-not $FullRichEditorConfirmation) { throw 'FULL_EDITOR_FIXTURE_MODE' }
+        $arguments += @('--network-alias', 'full-rich-app', '--env', 'ESTAKADA_FULL_EDITOR_FIXTURE=1',
+            '--mount', "type=bind,source=$tools,target=/tools,readonly",
+            '--mount', "type=bind,source=$fullRichBuildDirectory,target=/full-rich-checks,readonly",
+            '--memory', '512m', '--cpus', '1', '--pids-limit', '128')
+    }
     $arguments += @('--workdir', '/project/src', $appImage) + $Command
+    if ($FullEditorFixture) {
+        $app = [pscustomobject]@{ Id = ''; Name = $name; Removed = $false }
+        $ownedApps.Add($app)
+        $ids = @(Invoke-DockerOutput -Arguments $arguments)
+        if ($ids.Count -ne 1 -or $ids[0] -notmatch '^[0-9a-f]{64}$') { throw 'CORE18_APP_CREATE_AMBIGUOUS' }
+        $app.Id = $ids[0]
+        Assert-AppIdentity $app
+        Invoke-Docker -Arguments @('start', $app.Id) | Out-Null
+        return $app
+    }
     Invoke-OwnedApp -Arguments $arguments -Name $name -TimeoutSeconds $TimeoutSeconds
 }
 
+function Invoke-FullEditorBrowser {
+    $browserImage = 'mcr.microsoft.com/playwright@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea'
+    $browserDeps = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\work\acceptance-container\rich-editor-native\acceptance')).Path
+    $bundle = Join-Path $source 'modules\pages\static\pages\full_editor.bundle.js'
+    if (-not (Test-Path -LiteralPath $bundle -PathType Leaf)) { throw 'FULL_EDITOR_BUNDLE_REQUIRED' }
+    $fixture = Invoke-App -Command @('python', '/tools/full_editor_fixture.py') -FullEditorFixture
+    try {
+        $ready = $false
+        foreach ($attempt in 1..60) {
+            Assert-AppIdentity $fixture
+            $state = @(Invoke-DockerOutput -Arguments @('inspect', '--format', '{{.State.Running}}', $fixture.Id))
+            if ($state.Count -ne 1 -or $state[0] -cne 'true') { throw 'FULL_EDITOR_FIXTURE_STOPPED' }
+            $log = [string](Invoke-Docker -Arguments @('logs', '--tail', '5', $fixture.Id))
+            if ($log -match '(?m)^FULL_EDITOR_FIXTURE_READY\r?$') { $ready = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $ready) { throw 'FULL_EDITOR_FIXTURE_TIMEOUT' }
+        $browserName = 'nestakada-full-editor-browser-' + [guid]::NewGuid().ToString('N')
+        Invoke-OwnedApp -Name $browserName -TimeoutSeconds 600 -Arguments @(
+            'create', '--pull', 'never', '--name', $browserName, '--label', "nestakada.run=$runToken",
+            '--label', "nestakada.scope=$scope", '--network', $network, '--read-only',
+            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--user', '10001:10001',
+            '--memory', '1024m', '--cpus', '2', '--pids-limit', '256', '--shm-size', '128m',
+            '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=1777',
+            '--mount', "type=bind,source=$tools,target=/tools,readonly",
+            '--mount', "type=bind,source=$browserDeps,target=/tests,readonly",
+            '--entrypoint', 'node', $browserImage, '/tools/full_editor_browser.mjs'
+        )
+    }
+    finally {
+        Assert-AppIdentity $fixture
+        Invoke-Docker -Arguments @('stop', '--time', '15', $fixture.Id) | Out-Null
+        $log = [string](Invoke-Docker -Arguments @('logs', '--tail', '5', $fixture.Id))
+        if ($log -notmatch '(?m)^FULL_EDITOR_FIXTURE_DATABASE_REMOVED\r?$') {
+            throw 'FULL_EDITOR_FIXTURE_DATABASE_CLEANUP_UNPROVEN'
+        }
+        Remove-OwnedApp $fixture
+    }
+}
+
+function Get-FullEditorSourceProof {
+    $files = @((Get-ChildItem -LiteralPath $source -Recurse -File).FullName)
+    $files += @(
+        (Join-Path $tools 'full_editor_fixture.py'),
+        (Join-Path $tools 'full_editor_browser.mjs'),
+        (Join-Path $tools 'full_editor_build.mjs'),
+        (Join-Path $PSScriptRoot 'build-full-editor.ps1'),
+        (Join-Path $PSScriptRoot 'test-core18-runtime.ps1'),
+        $foundationRequirements, $editorRequirements, $generationTool
+    )
+    $files += @((Get-ChildItem -LiteralPath $fullRichBuildDirectory -File).FullName)
+    $files += $publicNginx
+    $rows = foreach ($file in ($files | Sort-Object -Unique)) {
+        $item = Get-Item -LiteralPath $file -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'FULL_EDITOR_SOURCE_SHAPE'
+        }
+        $fileHash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        "$file|$($item.Length)|$fileHash"
+    }
+    $encoded = [Text.Encoding]::UTF8.GetBytes(($rows -join "`n"))
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($encoded))
+}
+
 Assert-CleanScope
+$fullEditorSourceProof = if ($FullRichEditorConfirmation) { Get-FullEditorSourceProof } else { $null }
 $diagnosticHashPaths = @(
     (Join-Path $source 'modules\pages\public.py'),
     (Join-Path $source 'modules\pages\tests\test_public_home.py'),
@@ -245,6 +384,21 @@ try {
         throw 'CORE18_POSTGRES_NOT_READY'
     }
 
+    if ($FullRichEditorConfirmation) {
+        $fixturePreflight = @'
+from pathlib import Path
+inputs = (
+    '/project/environment/foundation/requirements.lock',
+    '/project/environment/editor-package/requirements.lock',
+    '/project/tools/rebuild7_generation.py',
+    '/project/environment/rebuild5-preview/nginx.conf',
+)
+if not all(Path(value).is_file() for value in inputs):
+    raise RuntimeError('FULL_EDITOR_FIXTURE_INPUT_MISSING')
+print('FULL_EDITOR_FIXTURE_INPUTS_PASS files=4')
+'@
+        Invoke-App -Command @('python', '-c', $fixturePreflight)
+    }
     Invoke-App -Command @('python', 'manage.py', 'check')
     Invoke-App -Command @('python', 'manage.py', 'makemigrations', '--check', '--dry-run')
     if ($Core20HomeDiagnostic) {
@@ -262,6 +416,15 @@ try {
             '--noinput', '--verbosity', '2', '--failfast'
         )
         Write-Output 'CORE20_CONTACTS_GALLERY_TESTS_OK cases=2'
+    }
+    elseif ($FullRichEditorConfirmation) {
+        Invoke-App -Command @(
+            'python', 'manage.py', 'test', 'modules.pages', 'modules.accounts',
+            'modules.audit', 'modules.media', 'modules.service_requests', 'fitness',
+            '--noinput', '--verbosity', '2', '--failfast'
+        ) -TimeoutSeconds 600
+        Write-Output 'FULL_RICH_EDITOR_HTTP_TESTS_OK'
+        Invoke-FullEditorBrowser
     }
     elseif ($AdminWorkshopConfirmation) {
         Invoke-App -Command @(
@@ -377,5 +540,9 @@ finally {
 }
 
 Assert-CleanScope
+if ($FullRichEditorConfirmation) {
+    if ((Get-FullEditorSourceProof) -cne $fullEditorSourceProof) { throw 'FULL_EDITOR_SOURCE_POST_AUDIT_FAILED' }
+    Write-Output "FULL_EDITOR_SOURCE_POST_AUDIT_PASS sha256=$fullEditorSourceProof"
+}
 Write-Output 'CORE18_RUNTIME_CLEANUP_OK containers=0 networks=0 volumes=0 staging=0'
 if ($null -ne $failed) { throw $failed }

@@ -1,6 +1,7 @@
 {% extends "accounts/private_base.html" %}
 {% load static %}
 {% block title %}{{ page.name }} — Эстакада{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'pages/rich_editor_dynamic.css' %}" data-rich-dynamic-sheet>{% endblock %}
 {% block content %}
   <p><a href="{% url 'manage-pages' %}">← К списку страниц</a></p>
   <h1>{{ page.name }}</h1>
@@ -27,7 +28,7 @@
     </section>
   {% endif %}
   {% if can_save %}
-    <form method="post" enctype="multipart/form-data" action="{% url 'manage-page-save' page.id %}" data-editor-form{% if prices_only %} data-prices-only{% endif %}>
+    <form method="post" enctype="multipart/form-data" action="{% url 'manage-page-save' page.id %}" data-editor-form data-rich-check-url="{% url 'manage-rich-check' page.id %}" data-is-owner="{% if is_owner %}1{% else %}0{% endif %}"{% if prices_only %} data-prices-only{% endif %}>
       {% csrf_token %}
       <input type="hidden" name="operation_id" value="{{ save_operation_id }}">
       <input type="hidden" name="base_generation" value="{{ generation }}">
@@ -47,12 +48,9 @@
       {% endif %}
       {% for control in rich_controls %}
         <section data-rich-control><h2>{{ control.label }}</h2>
-          <div role="toolbar" aria-label="Форматирование {{ control.label }}">
-            {% for action,label in rich_actions %}
-              <button type="button" data-rich-action="{{ action }}">{{ label }}</button>
-            {% endfor %}
-          </div>
-          <div data-rich-editor role="textbox" aria-multiline="true">{{ control.html }}</div>
+          {% include "pages/private_rich_toolbar.html" with toolbar_label=control.label %}
+          <div class="es-rich" data-rich-editor role="textbox" aria-multiline="true">{{ control.html }}</div>
+          <textarea hidden disabled data-rich-initial>{{ control.html|force_escape }}</textarea>
           <input type="hidden" name="rich.{{ control.name }}.changed" value="0" data-rich-changed>
           <textarea hidden disabled name="rich.{{ control.name }}.value" data-rich-value></textarea>
         </section>
@@ -69,12 +67,9 @@
                 <p>Переход: <code data-action-url>{{ action.internal_url }}</code></p>
                 <section data-rich-control data-action-body>
                   <h3>Описание</h3>
-                  <div role="toolbar" aria-label="Форматирование описания акции {{ action.index }}">
-                    {% for rich_action,label in rich_actions %}
-                      <button type="button" data-rich-action="{{ rich_action }}">{{ label }}</button>
-                    {% endfor %}
-                  </div>
-                  <div data-rich-editor role="textbox" aria-multiline="true">{{ action.body }}</div>
+                  {% include "pages/private_rich_toolbar.html" with toolbar_label=action.title %}
+                  <div class="es-rich" data-rich-editor role="textbox" aria-multiline="true">{{ action.body }}</div>
+                  <textarea hidden disabled data-rich-initial>{{ action.body|force_escape }}</textarea>
                   <input type="hidden" name="actions.{{ action.index }}.body.changed" value="0" data-rich-changed>
                   <textarea hidden disabled name="actions.{{ action.index }}.body.value" data-rich-value></textarea>
                 </section>

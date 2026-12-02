@@ -1,5 +1,7 @@
 # RB4 typed rich-field wire decision
 
+Уточнение2026-12-01/D-1869: владелец потребовал полный визуальный редактор, явно вернул HTML-режим/H1 и потребовал сохранять оформление безJavaScript, как в утверждённом макете. Ограничение ниже на12 controls больше не является полной визуальной целью. Нормативный target contract — [AP09-FULL §0](clean-rebuild-4-full-visual-editor-contract.md), включая закрытую HTML-проверку, SSR CSS и reviewed candidate исходники. Старые ограничения ниже исторические при противоречии этому уточнению. Прежние безопасность, field wire, CAS/права и запрет исполнения произвольного HTML/CSS/JS не ослабляются. Запуск подготовленного локального пакета проходит отдельный owner gate.
+
 Дата: 2026-11-18. ID: `RB4-RICH-Q001`. Статус: **owner selected recommended option1 on 2026-11-18; bounded contract review active**.
 
 ## Why a decision is required

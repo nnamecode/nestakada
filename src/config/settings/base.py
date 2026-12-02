@@ -5,6 +5,8 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 
+from csp.constants import NONCE
+
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -175,6 +177,7 @@ X_FRAME_OPTIONS = "DENY"
 CONTENT_SECURITY_POLICY = {
     "DIRECTIVES": {
         "default-src": ("'self'",),
+        "style-src": ("'self'", NONCE),
         "base-uri": ("'none'",),
         "frame-ancestors": ("'none'",),
         "object-src": ("'none'",),

@@ -53,6 +53,15 @@ def _without_wrappers(value):
 
 
 class ServiceLayoutTests(SimpleTestCase):
+    def test_card_wrapping_preserves_format_attributes_and_inline_content_exact(self):
+        body = _repair_body().replace(
+            "<h2>Первый этап</h2>",
+            '<h2 data-es-align="center" data-es-mt="24"><span data-es-fg="#123456">Первый этап</span></h2>',
+        ).replace("<table>", '<table data-es-cellpad="8">')
+        rendered = render_service_body(BODY_REPAIR, body)
+        self.assertEqual(rendered.count('class="es-service-stage"'), 3)
+        self.assertEqual(_without_wrappers(rendered), body)
+
     def test_three_stage_cards_preserve_all_original_nodes_and_order(self):
         body = _repair_body()
         rendered = render_service_body(BODY_REPAIR, body)

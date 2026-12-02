@@ -9,10 +9,12 @@
   <link rel="canonical" href="{{ canonical_target }}">
   <link rel="icon" href="{% static 'pages/favicon.svg' %}" type="image/svg+xml">
   <link rel="stylesheet" href="{% static 'pages/public.css' %}">
+  <link rel="stylesheet" href="{% static 'pages/rich_format.css' %}">
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{% static 'pages/public_header_v2.css' %}?v=20261130-header-address-v3">
+  {% if rich_styles %}<style nonce="{{ request.csp_nonce }}">{{ rich_styles|safe }}</style>{% endif %}
 </head>
-<body id="estakada-public-v4">
+<body id="estakada-public-v4" class="es-rich">
   <svg class="es-symbols" aria-hidden="true">
     <symbol id="es-i-wrench" viewBox="0 0 64 64"><path d="M39 9a14 14 0 0 0-17 17L8 40a7 7 0 0 0 10 10l14-14A14 14 0 0 0 49 19l-9 9-8-2-2-8 9-9Z"/></symbol>
     <symbol id="es-i-body" viewBox="0 0 64 64"><path d="M10 39h44l-4-15-10-8H24l-10 8-4 15Z"/><path d="M16 39v9h8v-9m16 0v9h8v-9M19 27h26M7 36h50"/></symbol>

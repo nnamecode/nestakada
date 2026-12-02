@@ -37,6 +37,7 @@ from .content import (
     validate_payload,
 )
 from .grants import eligible_grant_groups
+from .rich_format import RichFormatError, protected_h1_unchanged
 from .models import (
     LastOperationAction,
     Page,
@@ -339,6 +340,11 @@ def _employee_payload(
                 or set(value) != {"intro", "body"}
             ):
                 raise PageCommandError("INVALID_PATCH")
+            try:
+                if any(not protected_h1_unchanged(fields[name], value[name]) for name in ("intro", "body")):
+                    raise PageCommandError("FORBIDDEN")
+            except RichFormatError:
+                raise PageCommandError("INVALID_PATCH") from None
             fields["intro"] = value["intro"]
             fields["body"] = value["body"]
         elif group == "prices":

@@ -44,6 +44,7 @@
         const changed = one(body, "[data-rich-changed]");
         const value = one(body, "[data-rich-value]");
         const editor = one(body, "[data-rich-editor]");
+        const initial = one(body, "[data-rich-initial]");
         if (
           card.children[0].children.length !== 1
           || card.children[0].children[0] !== title
@@ -58,13 +59,18 @@
           || url.tagName !== "CODE"
           || body.tagName !== "SECTION"
           || !body.hasAttribute("data-rich-control")
-          || body.children.length !== 5
+          || body.children.length !== 6
           || body.children[0].tagName !== "H3"
           || body.children[1].tagName !== "DIV"
           || body.children[2] !== editor
           || editor.tagName !== "DIV"
-          || body.children[3] !== changed
-          || body.children[4] !== value
+          || body.children[3] !== initial
+          || initial.tagName !== "TEXTAREA"
+          || !initial.hidden
+          || !initial.disabled
+          || initial.hasAttribute("name")
+          || body.children[4] !== changed
+          || body.children[5] !== value
           || changed.tagName !== "INPUT"
           || changed.type !== "hidden"
           || changed.name !== `actions.${index}.body.changed`

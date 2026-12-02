@@ -6,3 +6,11 @@ tools/dev29/checkpoints/**/source-only.zip binary
 # Keep the reviewed DEV-09 migration package byte-stable across checkouts.
 app/content/dev09b_articles_slice.json text eol=lf
 app/content/dev09n_remaining_content.json text eol=lf
+
+# Keep the verified AP09 editor artifacts byte-exact. Upstream string literals
+# and generated comments intentionally contain whitespace; do not rewrite them.
+src/modules/pages/static/pages/full_editor.bundle.js -text -whitespace
+src/modules/pages/static/pages/full_editor.licenses.json -text
+src/modules/pages/static/pages/full_editor*.mjs text eol=lf
+src/modules/pages/static/pages/rich_*.mjs text eol=lf
+src/modules/pages/static/pages/table_editor.mjs text eol=lf

@@ -6,6 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Эстакада — управление{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'pages/admin_workshop.css' %}">
+  <link rel="stylesheet" href="{% static 'pages/rich_format.css' %}">
+  {% if rich_styles %}<style nonce="{{ request.csp_nonce }}">{{ rich_styles|safe }}</style>{% endif %}
+  {% block extra_head %}{% endblock %}
 </head>
 <body class="admin-workshop">
   <header class="admin-topbar">
